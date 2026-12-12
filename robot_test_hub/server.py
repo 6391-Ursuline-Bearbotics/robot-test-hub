@@ -118,6 +118,14 @@ def create_http_server(service: HubService, source: DemoSource, port: int, *, ap
                 return self.send(200, (Path(__file__).parent / "static/practice.html").read_bytes(), "text/html; charset=utf-8")
             if self.path == "/admin":
                 return self.send(200, page, "text/html; charset=utf-8")
+            if urlsplit(self.path).path == '/api/v1/usb':
+                from .usb_detect import UsbWatcher
+                if getattr(service, 'usb_watcher', None) is None:
+                    service.usb_watcher = UsbWatcher(service.root)
+                try:
+                    return self.send(200, json.dumps(service.usb_watcher.status()).encode())
+                except OSError:
+                    return self.send(503, b'{"error_code":"usb_unavailable"}')
             if urlsplit(self.path).path == '/api/v1/practice':
                 return self.practice_get()
             if urlsplit(self.path).path in ('/api/v1/roster', '/api/v1/crew', '/api/v1/practice-time'):

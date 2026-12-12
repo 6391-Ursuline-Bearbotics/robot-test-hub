@@ -107,6 +107,10 @@ AdvantageKit timing, console and Test Hub status outputs are ignored (they use t
 
 Checked: an end-to-end run on this laptop through a git worktree replayed a short simulation recording in about 20 s with 18 of 18 compared outputs reproduced, and HEAD vs HEAD showed no differences. Detecting a behavior change is unit-tested on invented logs only. It has not been run on a real incident log or two genuinely different commits.
 
+### Implemented: USB stick auto-detect (student import)
+
+`usb_detect.py` lists removable drives every few seconds while *Today's practice* is open (Windows drive type "removable"; `/Volumes` or `/media` mounts elsewhere). It scans at most three folder levels and 5,000 entries for `.wpilog` files, skipping system folders. A green box then says "Robot USB found (E:): N new logs" with a 2027/2026 choice and **Import logs**, which runs the normal folder import. "New" means no earlier import with the same file name and size; the import itself still identifies files by content hash. Nothing on the stick is changed. When the import finishes, the box says how many new logs were added and that the stick can be removed. `ROBOT_TEST_HUB_USB_DRIVES` (folders separated by `;` on Windows) stands in for real drives in tests and demos. Checked in the browser with a folder standing in for a stick; not yet checked with a physical USB stick.
+
 ## Screen 2: Run/time search
 
 Filters: robot, session, local date/time interval, test type, build/config, component, battery, finding status. Show the resolved absolute date and timezone for natural-language or relative dates. Return overlapping intervals, including uncertainty, instead of matching only run start time.
