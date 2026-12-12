@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect to robot · 6391</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#101820;color:#e8eef4;--line:#304150;--panel:#17232e;--muted:#aebfcb;--gold:#e6b957;--ok:#7fd29a;--bad:#ffb7a5}
+body{max-width:720px;margin:auto;padding:24px}header{border-bottom:1px solid #34424f;padding-bottom:14px}.eyebrow{color:var(--gold);letter-spacing:.14em;font-size:12px;font-weight:700}h1{font-size:30px;margin:8px 0}a{color:#f2cf83}nav{display:flex;flex-wrap:wrap;gap:8px 20px}p{color:var(--muted);line-height:1.5}
+.step{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin:16px 0}.step.done{border-color:var(--ok)}.step.locked{opacity:.5}
+.step h2{font-size:20px;margin:0 0 6px}.num{display:inline-block;width:28px;height:28px;border-radius:50%;background:#26394a;text-align:center;line-height:28px;margin-right:8px;font-size:15px}.done .num{background:#2e6b45}
+button.big{font-size:19px;padding:14px 26px;border-radius:10px;border:1px solid var(--gold);background:#8b6a1f;color:#fff;cursor:pointer;min-height:52px;margin-top:8px}button.big:disabled{opacity:.5;cursor:default}
+label{display:block;color:var(--muted);font-size:14px;margin:10px 0 4px}input{width:100%;box-sizing:border-box;background:#101820;border:1px solid #586f82;border-radius:8px;color:#edf5fb;padding:12px;font-size:17px}
+.msg{margin:10px 0 0;font-size:16px}.msg.ok{color:var(--ok)}.msg.bad{color:var(--bad)}
+details{margin-top:14px;color:var(--muted);font-size:14px}details input{font-size:14px;padding:8px}code{overflow-wrap:anywhere}
+</style></head><body>
+<header><div class="eyebrow">URSULINE BEARBOTICS / TEAM 6391</div><h1>Connect to robot</h1>
+<nav aria-label="Hub navigation"><a href="/">Today's practice</a><a href="/admin">Transfers (admin)</a><a href="/admin/connect" aria-current="page">Connect to robot</a></nav></header>
+<p>Do this once per laptop so <b>Collect now</b> can copy logs from the robot over the network. Turn the robot on and connect this laptop to the robot's network first. Nothing on the robot changes except that this laptop's key is added to its login.</p>
+<p id="note" class="msg"></p>
+
+<section class="step" id="s1"><h2><span class="num">1</span>Find the robot</h2>
+<p>The hub looks for the robot and remembers it, so it can tell if a different device ever answers instead.</p>
+<button class="big" id="find" type="button">Find the robot</button><p id="m1" class="msg" role="status"></p></section>
+
+<section class="step locked" id="s2"><h2><span class="num">2</span>Robot password (once)</h2>
+<p>Type the robot's login password. It is used once to let this laptop in and is not saved.</p>
+<label for="pw">Robot password</label><input id="pw" type="password" autocomplete="off" disabled>
+<button class="big" id="auth" type="button" disabled>Let this laptop in</button><p id="m2" class="msg" role="status"></p></section>
+
+<section class="step locked" id="s3"><h2><span class="num">3</span>Save</h2>
+<p>Saves the robot settings. Then restart the hub (StopHub, then StartHub) and use <b>Collect now</b> after practice.</p>
+<button class="big" id="save" type="button" disabled>Save and finish</button><p id="m3" class="msg" role="status"></p></section>
+
+<details><summary>Advanced settings (mentors)</summary>
+<label for="host">Robot address</label><input id="host" type="text">
+<label for="port">SSH port</label><input id="port" type="number" value="22">
+<label for="user">Robot login name</label><input id="user" type="text">
+<label for="root">Log folder on the robot</label><input id="root" type="text">
+<label for="robotid">Robot ID (must match the robot code's first.robotId)</label><input id="robotid" type="text">
+<label for="ntport">NetworkTables port</label><input id="ntport" type="number">
+<p id="fp">Robot identity: not found yet.</p>
+<p id="pub"></p>
+</details>
+<script>
+const el=id=>document.getElementById(id);let hostKey=null;
+function msg(id,text,ok){const p=el(id);p.textContent=text;p.className='msg '+(ok===true?'ok':ok===false?'bad':'')}
+function stage(n){for(const i of [1,2,3]){const s=el('s'+i);s.classList.toggle('done',i<n);s.classList.toggle('locked',i>n)}
+ el('pw').disabled=n!==2;el('auth').disabled=n!==2;el('save').disabled=n!==3}
+async function post(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Hub-Request':'1'},body:JSON.stringify(body)});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||'The hub could not do that.');return d}
+function base(){return Object.assign({},hostKey,{host:el('host').value.trim(),port:Number(el('port').value),username:el('user').value.trim(),log_root:el('root').value.trim(),robot_id:el('robotid').value.trim(),nt_port:Number(el('ntport').value)})}
+el('find').onclick=async()=>{el('find').disabled=true;msg('m1','Looking for the robot…');hostKey=null;
+ try{const d=await post('/api/v1/connect/find',{host:el('host').value.trim(),port:Number(el('port').value)});hostKey={key_type:d.key_type,key_base64:d.key_base64,fingerprint:d.fingerprint};
+  el('fp').textContent='Robot identity: '+d.key_type+' '+d.fingerprint;el('pub').innerHTML='';const c=document.createElement('code');c.textContent='This laptop\'s key: '+d.hub_public_key;el('pub').append(c);
+  msg('m1','Found the robot.',true);stage(2);el('pw').focus()}
+ catch(e){msg('m1',e.message,false)}finally{el('find').disabled=false}};
+el('auth').onclick=async()=>{el('auth').disabled=true;msg('m2','Logging in to the robot…');
+ try{const d=await post('/api/v1/connect/authorize',Object.assign(base(),{password:el('pw').value}));el('pw').value='';
+  msg('m2',(d.already_installed?'This laptop was already allowed. ':'This laptop is now allowed. ')+`It can see ${d.test.logs} log file${d.test.logs===1?'':'s'} on the robot.`,true);stage(3)}
+ catch(e){msg('m2',e.message,false);el('auth').disabled=false}};
+el('save').onclick=async()=>{el('save').disabled=true;msg('m3','Saving…');
+ try{const d=await post('/api/v1/connect/save',base());
+  if(d.profile&&d.ready===false){msg('m3','Saved, but the readiness check needs a mentor: '+(d.checks||[]).filter(c=>!c.passed).map(c=>c.name).join(', '),false)}
+  else msg('m3','Done. Restart the hub (StopHub, then StartHub). After practice, disable the robot and press Collect now on the Transfers page.',true);stage(4)}
+ catch(e){msg('m3',e.message,false);el('save').disabled=false}};
+(async()=>{try{const d=await (await fetch('/api/v1/connect',{cache:'no-store'})).json();el('host').value=d.default_host;el('user').value=d.default_user;el('root').value=d.default_log_root;el('robotid').value=d.default_robot_id;el('ntport').value=d.default_nt_port;
+ if(!d.config_path_known)msg('note','Start the hub with StartHub.cmd first; this page needs to know where its settings live.',false);
+ else if(d.pull_configured)msg('note','This laptop is already connected to a robot. Doing this again replaces those settings.',true);stage(1)}catch(e){msg('note','The hub is not responding.',false)}})();
+</script></body></html>

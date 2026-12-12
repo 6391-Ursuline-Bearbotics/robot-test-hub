@@ -144,6 +144,17 @@ def create_http_server(service: HubService, source: DemoSource, port: int, *, ap
                                                   'qr_svg': qr.svg(urls[0]) if urls else None}).encode())
             if urlsplit(self.path).path == '/admin/setup':
                 return self.send(200, (Path(__file__).parent / "static/setup.html").read_bytes(), "text/html; charset=utf-8")
+            if urlsplit(self.path).path == '/admin/connect':
+                return self.send(200, (Path(__file__).parent / "static/connect.html").read_bytes(), "text/html; charset=utf-8")
+            if urlsplit(self.path).path == '/api/v1/connect':
+                from . import connect, setup_wizard
+                return self.send(200, json.dumps({
+                    'default_host': setup_wizard.default_host(), 'default_user': connect.DEFAULT_USER,
+                    'default_log_root': setup_wizard.DEFAULT_LOG_ROOT, 'default_robot_id': connect.DEFAULT_ROBOT_ID,
+                    'default_nt_port': connect.DEFAULT_NT_PORT,
+                    'config_path_known': getattr(service, 'config_path', None) is not None,
+                    'profile_known': getattr(service, 'profile_path', None) is not None,
+                    'pull_configured': service.pull_configured()}).encode())
             if urlsplit(self.path).path == '/api/v1/setup':
                 from . import setup_wizard
                 path = getattr(service, 'config_path', None)
@@ -439,6 +450,8 @@ def create_http_server(service: HubService, source: DemoSource, port: int, *, ap
                 return self.pull_post()
             if self.path in ('/api/v1/setup/host-key', '/api/v1/setup/test', '/api/v1/setup/save'):
                 return self.setup_post()
+            if self.path in ('/api/v1/connect/find', '/api/v1/connect/authorize', '/api/v1/connect/save'):
+                return self.connect_post()
             if self.path.startswith(('/api/v1/roster', '/api/v1/crew')):
                 return self.crew_post()
             if self.path.startswith('/api/v1/matches/') and self.path.endswith('/counted'):
@@ -650,6 +663,44 @@ def create_http_server(service: HubService, source: DemoSource, port: int, *, ap
                 return self.send(400,b'{"error_code":"invalid_practice_query"}')
             except (sqlite3.Error,RuntimeError,OSError):
                 return self.send(503,b'{"error_code":"practice_unavailable"}')
+
+        def connect_post(self):
+            from . import connect, setup_wizard
+            self.close_connection=True
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=8192:
+                    return self.reject_unread(400,b'{"error_code":"connect_problem"}')
+                payload=json.loads(self.rfile.read(length))
+                if not isinstance(payload,dict):
+                    raise setup_wizard.SetupError('Invalid request')
+                path=getattr(service,'config_path',None)
+                if path is None:
+                    raise setup_wizard.SetupError('Start the hub with StartHub.cmd so this page knows where its settings live')
+                private_dir=Path(path).parent
+                if self.path.endswith('/find'):
+                    result=setup_wizard.fetch_host_key(payload.get('host'),payload.get('port',22))
+                    result['hub_public_key']=connect.ensure_key(private_dir)[1]
+                elif self.path.endswith('/authorize'):
+                    key_path,public=connect.ensure_key(private_dir)
+                    host_key={k:payload.get(k) for k in ('key_type','key_base64','fingerprint')}
+                    result=connect.install_key(payload.get('host'),payload.get('port',22),payload.get('username'),
+                                               payload.pop('password',None),host_key,public)
+                    test=dict(payload,private_key=str(key_path),confirmed=True)
+                    test.pop('password',None)
+                    result['test']=setup_wizard.test_connection(test,service.root/'setup-check')
+                else:
+                    key_path,_=connect.ensure_key(private_dir)
+                    values=dict(payload,private_key=str(key_path))
+                    values.pop('password',None)
+                    result=connect.save(values,path,profile_path=getattr(service,'profile_path',None))
+                return self.send(200,json.dumps(result).encode())
+            except setup_wizard.SetupError as exc:
+                return self.send(400,json.dumps({'error_code':'connect_problem','error':str(exc)}).encode())
+            except (ValueError,TypeError,KeyError):
+                return self.send(400,b'{"error_code":"connect_problem","error":"Could not read the request"}')
+            except OSError:
+                return self.send(503,b'{"error_code":"connect_problem","error":"Could not write the settings files"}')
 
         def setup_post(self):
             from . import setup_wizard
@@ -1075,6 +1126,9 @@ def main(argv=None) -> int:
         # after main returns. Release only once every service worker has closed.
         service.application_control_owner = application_control
         service.config_path = hub_config_path
+        # StartHub passes <profile>.runtime.json; the profile itself sits beside it.
+        service.profile_path = (Path(args.launch_control).with_name(Path(args.launch_control).name.replace('.runtime.json', '.json'))
+                                if args.launch_control else None)
         if config.lan_notes_port is not None:
             from .lan_notes import LanNotes
             service.lan_notes = LanNotes(Notebook(service.root / "catalog.sqlite3"), host=config.lan_notes_host, port=config.lan_notes_port)
