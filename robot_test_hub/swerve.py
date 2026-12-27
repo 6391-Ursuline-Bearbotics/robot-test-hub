@@ -8,6 +8,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 import math
 from .analysis import Analyzer, Declaration, metric, result
+from .wpilog import PROFILES_2027
 
 SAMPLE_PROFILE = 'swerve-final-io-si-1'
 REQUIRED_CONTEXT = ('run_id','boot_id','robot_id','config_hash','test_id','surface','battery_id','mapping_revision')
@@ -268,7 +269,7 @@ def adapt_robot_swerve(evidence, component_ids, *, ideal_simulation_cycle_policy
     timestamp is a receipt time, not a hardware acquisition time.
     """
     from dataclasses import replace
-    if evidence.profile != ROBOT_FORMAT_PROFILE:
+    if evidence.profile not in PROFILES_2027:
         raise ValueError('Only the source-reviewed Alpha7/AK Alpha6 mapping is supported')
     if set(component_ids) != {0,1,2,3} or any(not isinstance(v,str) or not v for v in component_ids.values()):
         raise ValueError('Four explicit physical module component identities required')

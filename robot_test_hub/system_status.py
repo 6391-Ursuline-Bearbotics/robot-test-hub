@@ -2,7 +2,7 @@
 import math
 import re
 from .analysis import Analyzer,Declaration,metric,result
-from .wpilog import PROFILE
+from .wpilog import PROFILE,PROFILES_2027,PROFILE_BETA1
 
 VERSION='1'
 OBSERVATION_PROFILE='akit-systemcore-system-stats-1'
@@ -22,6 +22,16 @@ SOURCE_REVIEW=dict(artifact='org.littletonrobotics.akit:akit-java:27.0.0-alpha-6
  logged_system_stats_sha256='5527ab2217f86a53aff35c1e351b8dc1deb6a19891d52d3633a32618ba93e73c',
  conduit_api_sha256='8042bd2ac2539db0a1626a5b9d4cf156a64be76db9b1e92123f7d3052de2eab1',
  logger_sha256='7b294da27548c910e542f8a3685f3ca0494bdc21c464c6a9c3a6acc5d7fb161a')
+
+# Beta 1 writes the same fields with the same types and units, plus Undervoltage,
+# UndervoltageSticky and eMMC flags. Those three are reported by the run metrics.
+SOURCE_REVIEW_BETA1=dict(artifact='Mechanical-Advantage/AdvantageKit v27.0.0-beta-1 source',
+ logged_system_stats_sha256='feaf4b443534e225d4b265abfae96f0d6905ec49fa390b737acd2c46921d617f',
+ logger_sha256='daed1f6c1717b407ed3a3179a6db54d90cfa3a1585b029d4e20954d2af9fb33b')
+
+
+def source_review(profile):
+ return SOURCE_REVIEW_BETA1 if profile==PROFILE_BETA1 else SOURCE_REVIEW
 
 
 def _ns(value):
@@ -67,7 +77,7 @@ def _ref(observation,cycle):
 
 def system_status(evidence,configuration):
  if configuration:raise ValueError('No physical voltage or fault-counter thresholds are declared')
- if evidence.profile!=PROFILE:return result('unsupported',unavailable=['unsupported_system_status_profile'])
+ if evidence.profile not in PROFILES_2027:return result('unsupported',unavailable=['unsupported_system_status_profile'])
  if len(evidence.rows)>MAX_ROWS or evidence.context.get('row_limit_reached'):return result('insufficient_data',unavailable=['report_resource_limit_reached'])
  try:
   lo,hi=_ns(evidence.context['start_monotonic_ns']),_ns(evidence.context['end_monotonic_ns'])
@@ -218,8 +228,8 @@ def system_status(evidence,configuration):
   metric('recorded_battery_voltage_time_weighted_mean',mean,'volts',sample_count=len(weighted),eligible_seconds=seconds)]
  findings=list(warnings.values())
  unavailable.update(('physical_acquisition_time_not_qualified','fault_current_latched_cumulative_reset_semantics_not_qualified','physical_voltage_fault_limits_not_configured'))
- return result('finding' if findings else 'evaluated_no_finding' if complete else 'insufficient_data',metrics=metrics,findings=findings,unavailable=sorted(unavailable),coverage=dict(scope='recorded_system_status_only',observation_profile=OBSERVATION_PROFILE,source_review=SOURCE_REVIEW,expected_cycles=expected,complete_cycles=complete_cycles,complete_recorded_profile=complete,fields=list(states.values()),voltage_mean_basis='left_held_logger_state_over_adjacent_eligible_cycles',maximum_cycle_gap_ns=str(MAX_CYCLE_GAP_NS),eligible_seconds=seconds,physical_acquisition_time_qualified=False,counter_semantics_qualified=False,voltage_fault_limits_configured=False,source_reference_limit_per_finding=REFERENCE_LIMIT))
+ return result('finding' if findings else 'evaluated_no_finding' if complete else 'insufficient_data',metrics=metrics,findings=findings,unavailable=sorted(unavailable),coverage=dict(scope='recorded_system_status_only',observation_profile=OBSERVATION_PROFILE,source_review=source_review(evidence.profile),expected_cycles=expected,complete_cycles=complete_cycles,complete_recorded_profile=complete,fields=list(states.values()),voltage_mean_basis='left_held_logger_state_over_adjacent_eligible_cycles',maximum_cycle_gap_ns=str(MAX_CYCLE_GAP_NS),eligible_seconds=seconds,physical_acquisition_time_qualified=False,counter_semantics_qualified=False,voltage_fault_limits_configured=False,source_reference_limit_per_finding=REFERENCE_LIMIT))
 
 
-def system_status_analyzer():
- return Analyzer(Declaration('system-status-observation',VERSION,(PROFILE,),eligible_windows='qualified recorded logger states within run; physical freshness and fault semantics unknown',grouping_keys=('robot_id','boot_id','runtime_mode','mapping_revision')),system_status)
+def system_status_analyzer(profile=PROFILE):
+ return Analyzer(Declaration('system-status-observation',VERSION,(profile,),eligible_windows='qualified recorded logger states within run; physical freshness and fault semantics unknown',grouping_keys=('robot_id','boot_id','runtime_mode','mapping_revision')),system_status)

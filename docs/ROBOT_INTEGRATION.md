@@ -16,6 +16,17 @@ Inspected repository: `6391-Ursuline-Bearbotics/2027-6391-Rebuilt-V3`, local sib
 
 Recheck these facts before implementation because both the project and alpha dependencies can change. Keep a compatibility table by exact versions rather than inferring compatibility from a filename or year.
 
+### Compatibility
+
+| Robot libraries | Hub profile | Checked with |
+| --- | --- | --- |
+| WPILib 2027.0.0-alpha-7, AdvantageKit 27.0.0-alpha-6 | `wpilib-2027.0.0-alpha-7_akit-27.0.0-alpha-6` | Simulation and official reader |
+| WPILib 2027.1-1.0-beta, AdvantageKit 27.0.0-beta-1 | `wpilib-2027.1-1.0-beta_akit-27.0.0-beta-1` | Simulation only |
+
+The beta also needs Systemcore image 2027.1.0-beta and FIRST Driver Station 2027.1.0-beta. The hub's live status reader still uses the Alpha 7 libraries installed on the laptop, so keep `C:\Users\Public\wpilib\2027_alpha7`; it was checked against a simulated beta robot.
+
+Status may include `usb_write_health`: `unavailable`, `waiting_for_usb`, `writing` or `failed`. The hub shows the two problem states. `writing` means the log file is open, not that its bytes are safe on the stick.
+
 ## Minimal instrumentation milestone
 
 1. Generate fresh build identity during the build. Include Git commit, dirty status, artifact hash, and an archived source/config snapshot reference. A dirty flag alone cannot reconstruct deployed uncommitted source. Exclude secrets from source snapshots; store them privately as deployment evidence.
@@ -49,7 +60,7 @@ The robot repository's rotating receiver (`frc.robot.hub.RotatingLogReceiver`) i
 
 ## Practice event counters (P1b)
 
-The team's current robot code is `27_AK_Skeleton` (WPILib 2027 Alpha 7, AdvantageKit 27.0.0-alpha-6, matching the hub's default profile). Its Test Hub support is in [danursuline/27_AK_Skeleton PR #8](https://github.com/danursuline/27_AK_Skeleton/pull/8): build identity, status, opt-in rotating recording, note markers, swerve diagnostics, `first.robot.hub.PracticeEvents` and the headless `replayLog` task. Its REAL logs go to `/U/logs`, which is the setup wizard's default robot log folder. The same pieces also exist in `2027-6391-Rebuilt-V3` (`codex/test-hub-recording`).
+The team's current robot code is `27_AK_Skeleton` (WPILib 2027 Alpha 7, AdvantageKit 27.0.0-alpha-6, matching the hub's Alpha 7 profile). A port to the beta is prepared on the local branch `test-hub-beta`. Its Test Hub support is in [danursuline/27_AK_Skeleton PR #8](https://github.com/danursuline/27_AK_Skeleton/pull/8): build identity, status, opt-in rotating recording, note markers, swerve diagnostics, `first.robot.hub.PracticeEvents` and the headless `replayLog` task. Its REAL logs go to `/U/logs`, which is the setup wizard's default robot log folder. The same pieces also exist in `2027-6391-Rebuilt-V3` (`codex/test-hub-recording`).
 
 
 `frc.robot.hub.PracticeEvents.record("<Action>")` (robot repository) logs `PracticeEvents/<Action>Count` as an int64 that only increases within a boot. The hub's season file detects these with `"detect": "counter"`, so two actions between logger samples are still both counted. Recording only logs and never changes goals or outputs. The 2027 code records `Shoot` when the indexer goal starts `FEED` and `Intake` when the intake goal starts `INTAKE`/`CLUMP_INTAKE`. `robot_test_hub/seasons/2027.json` uses those counters. Names are 1–32 letters/digits starting with a letter; call it from the robot thread.

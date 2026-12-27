@@ -6,7 +6,7 @@ from dataclasses import replace
 from .analysis import Analyzer, Declaration, Evidence, Runner, data_quality, result, CONNECTION_FIELDS
 from .importer import Importer
 from .runs import canonical
-from .wpilog import PROFILE
+from .wpilog import PROFILE, PROFILES_2027
 from .analysis_plan import review_snapshot, resolve_plan
 from .swerve import (adapt_robot_swerve, swerve_analyzer, swerve_tracking, ROBOT_FIELDS,
                      ROBOT_MAPPING_VERSION, MODULE_POSITIONS)
@@ -122,20 +122,20 @@ def selector_policy(pipeline_version, row_selection):
     return fields
 
 
-def analyzers(*, pipeline_version=None):
+def analyzers(*, pipeline_version=None, profile=PROFILE):
     # Current candidate evaluator versions may deliberately change independently
     # of selectors. Explicit historical generation is limited to known policies.
     if pipeline_version is not None and pipeline_version not in SELECTOR_POLICIES:
         raise ValueError('unsupported_report_selector')
     version = VERSION if pipeline_version is None else pipeline_version
-    selected = [Analyzer(Declaration('recording-quality', version, (PROFILE,)), _quality),
-                Analyzer(swerve_analyzer((PROFILE,)).declaration,_swerve), phoenix_status_analyzer()]
+    selected = [Analyzer(Declaration('recording-quality', version, (profile,)), _quality),
+                Analyzer(swerve_analyzer((profile,)).declaration,_swerve), phoenix_status_analyzer(profile)]
     if version != LEGACY_VERSION:
         from .system_status import system_status_analyzer
-        selected.append(system_status_analyzer())
+        selected.append(system_status_analyzer(profile))
     if version == 'automatic-reports-7':
         from .steering import steering_analyzer
-        selected.append(Analyzer(steering_analyzer().declaration,_steering))
+        selected.append(Analyzer(steering_analyzer(profile).declaration,_steering))
     return selected
 
 
@@ -296,13 +296,14 @@ def generate(root, db, document, *, max_rows=MAX_ROWS, pipeline_version=None):
         context.update(derived)
         evidence = Evidence(profiles[0] if len(profiles)==1 else 'mixed-unqualified', hashes, tuple(rows), context,
             context['mapping_revision'], '+'.join(sorted({j['extractor_version'] for j in jobs})), source_type)
-        report=runner.report(analyzers(pipeline_version=version), evidence,
+        report=runner.report(analyzers(pipeline_version=version,
+            profile=profiles[0] if len(profiles)==1 and profiles[0] in PROFILES_2027 else PROFILE), evidence,
             {'swerve-tracking':plan['swerve_configuration'] if plan else {},
              'recorded-steering-observation':plan.get('steering_configuration',{}) if plan else {}})
         reports.append(report)
-        # Streaming analysis is pinned to the Alpha 7 profile; other profiles keep
+        # Streaming analysis is pinned to the 2027 profiles; other profiles keep
         # the explicit row-limited report rather than failing the whole pipeline.
-        if pipeline_version is None and context.get('row_limit_reached') and profiles==[STREAM_PROFILE]:
+        if pipeline_version is None and context.get('row_limit_reached') and len(profiles)==1 and profiles[0] in PROFILES_2027:
             _schedule_stream(root,db,run,document,snapshot,legacy_report=report,pipeline_version=DEFAULT_STREAM_VERSION)
     return reports
 
@@ -467,7 +468,6 @@ def _stream_context(run,document,snapshot,legacy_report=None,*,pipeline_version=
     return context
 
 
-from .wpilog import PROFILE as STREAM_PROFILE
 
 
 def _schedule_stream(root,db,run,document,snapshot,legacy_report=None,runner=None,*,pipeline_version=STREAM_VERSION):
@@ -495,7 +495,7 @@ def publish_stream_report(db,stream_id,descriptor):
     from .stream_quality import VERSION as quality_version
     from .report_lookup import atomic,has_schema,index_report
     if (descriptor.get('input_format')!='stream-evidence-1' or descriptor.get('framework')!=STREAM_FRAMEWORK
-            or descriptor.get('full_source_verified') is not True or descriptor.get('profile')!=PROFILE):
+            or descriptor.get('full_source_verified') is not True or descriptor.get('profile') not in PROFILES_2027):
         raise ValueError('stream_report_input_not_verified')
     provenance={key:copy.deepcopy(value) for key,value in descriptor.items() if key!='result'}
     policy=provenance.get('context',{}).get('pipeline_version')
@@ -534,7 +534,7 @@ def publish_stream_report(db,stream_id,descriptor):
     checks=[]
     plan=provenance['context'].get('analysis_plan') or {}
     for analyzer_id,version in definitions:
-        declaration=asdict(Declaration(analyzer_id,version,(PROFILE,),
+        declaration=asdict(Declaration(analyzer_id,version,(descriptor['profile'],),
             eligible_windows=('full verified source traversal; quality counters scoped to selected run' if analyzer_id=='recording-quality' else
                               'full verified source traversal; recorded status scoped to selected run' if status_checks is not None and analyzer_id in status_checks else
                               'stream evaluator not converted')))

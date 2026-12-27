@@ -17,7 +17,7 @@ try {
     if ([string]::IsNullOrWhiteSpace($Folder)) {
         Add-Type -AssemblyName System.Windows.Forms
         $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
-        $dialog.Description = 'Choose the folder or USB drive that holds the robot logs (.wpilog)'
+        $dialog.Description = 'Choose the folder or USB drive that holds the robot logs (.wpilog or .wpilogxz)'
         if ($dialog.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { throw 'No folder chosen.' }
         $Folder = $dialog.SelectedPath
     }

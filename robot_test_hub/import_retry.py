@@ -3,7 +3,7 @@ import re
 import sqlite3
 import time
 
-from .wpilog import PROFILE,EXTRACTOR_VERSION,MAPPING_REVISION
+from .wpilog import qualified_2027
 from .report_lookup import atomic,_normalized
 
 FIELDS=('id','job_id','source_sha256','extractor_version','profile','mapping_revision',
@@ -62,7 +62,7 @@ def eligibility(job):
             or type(attempts) is not int or not 0<=attempts<1<<31 or not _ns(updated)
             or any(type(pins[key]) is not str or not re.fullmatch('[A-Za-z0-9_.-]{1,256}',pins[key]) for key in ('profile','extractor_version','mapping_revision'))):
             raise ValueError()
-        if (pins['profile'],pins['extractor_version'],pins['mapping_revision'])!=(PROFILE,EXTRACTOR_VERSION,MAPPING_REVISION):reason='unsupported_version'
+        if not qualified_2027(pins['profile'],pins['extractor_version'],pins['mapping_revision']):reason='unsupported_version'
         elif job['state']!='failed':reason='state_not_retryable'
         elif job['error_code'] not in RETRY_CODES:reason='error_not_retryable'
         else:reason='eligible'

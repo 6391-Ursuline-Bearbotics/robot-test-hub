@@ -1,3 +1,15 @@
+# AdvantageKit 27 beta 1 support — December 27, 2026
+
+**Software (robot branch `test-hub-beta`, simulation only):** `./gradlew build` passes with 41 tests on WPILib 2027.1-1.0-beta, AdvantageKit 27.0.0-beta-1 and Phoenix 6 frc2027.1-1-beta-1. `StandardRecordingTest` recorded the simulated robot with the standard writers. The compressed log (23,828 bytes) decompresses to exactly the plain one (285,615 bytes). A copy cut off without an end marker kept all 2,861 complete records. `replayLog` ran from the compressed log.
+
+**Software (hub):** all three genuine logs were detected as beta 1 and imported in about 2 seconds each, with two runs and two reports; the compressed and plain copies gave identical measurements. They are not committed because their console output contains local paths. The tests use invented logs with the same field names, types and units. The complete suite ran 1,460 tests in 164 modules with one failure: `test_output_sharing_violation_retains_ownership_until_files_are_released` counted 5 cleanup attempts instead of 3. It is outside this change and passed on three repeats. The 77 modules touching files edited during that run were rerun and passed (680 tests).
+
+**Live status:** the hub's Alpha 7 status reader connected to the simulated beta robot. It first lost its proof of fresh status repeatedly, because Windows' monotonic clock moves in 15.6 ms steps and fresh publications looked slightly in the future. With that one step tolerated, an 18-second trial had no resets after connecting.
+
+**Browser (Chrome, temporary offline hub):** import with automatic version selection, the practice cards, CAN and controller-fault findings, and the partial-run label were checked. The empty USB box that always showed on Today's practice now stays hidden. The USB-recording warnings need live status and were not seen in a browser.
+
+**Not verified:** anything on a Systemcore, including USB mounting, a real power cut, CAN and fault values, loop time, SFTP collection and drive direction. Follow the [first bench check](LOG_FLOW_COMMISSIONING.md#first-bench-check-on-the-2027-beta).
+
 # Explicit fresh-attempt stream retries — October 22, 2026
 
 Schema 12 adds durable exact-attempt requests and immutable terminal-generation history. The selected-run progress view offers a fresh attempt only for unpublished canceled streams or `stream_free_space_unavailable` / `stream_spool_resource_limit` failures. The protected local POST queues metadata under an active-indexer check; only the existing owned worker claims/reconciles it. One atomic transition preserves the old job/children/source pins and installs an empty N+1 checkpoint. Source bytes are reverified from zero. Refresh never retries, failures do not automatically loop, and retained generations remain quota charged. Existing policy-8/9/10/11 report and checkpoint contracts remain fixed. See [operator contract](STREAMING_RUNTIME.md#explicit-fresh-attempt-retry).

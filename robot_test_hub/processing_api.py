@@ -17,7 +17,8 @@ import re
 import sqlite3
 from urllib.parse import urlencode
 
-from .wpilog import EXTRACTOR_VERSION, MAPPING_REVISION, PROFILE
+from .wpilog import (EXTRACTOR_VERSION, MAPPING_REVISION, MAPPING_REVISION_BETA1, PROFILE, PROFILE_BETA1,
+                     qualified_2027)
 from .report_lookup import REFERENCES_SQL, coverage, validate_schema
 from .import_retry import eligibility, project_request, FIELDS as RETRY_FIELDS
 
@@ -30,7 +31,8 @@ IMPORT_STATES = (*SUCCESS, 'pending', 'running', 'unsupported', 'invalid', 'fail
 ERROR_CODES = {'unsupported_profile', 'unsupported_schema', 'invalid_format', 'resource_limit',
                'import_io_or_integrity', 'extractor_failure', 'checksum_mismatch'}
 SOURCES = {'SYNTHETIC', 'MANUAL_LOCAL', 'VERIFIED_TRANSFER', 'TRANSFER_CHECKSUM_MISMATCH'}
-PARAMS = dict(extractor=EXTRACTOR_VERSION, mapping=MAPPING_REVISION, profile=PROFILE)
+PARAMS = dict(extractor=EXTRACTOR_VERSION, mapping=MAPPING_REVISION, profile=PROFILE,
+              beta_mapping=MAPPING_REVISION_BETA1, beta_profile=PROFILE_BETA1)
 
 
 class ProcessingError(ValueError):
@@ -117,7 +119,8 @@ WITH originals AS (
  UNION SELECT artifact_sha256,profile FROM import_jobs
  UNION SELECT a.sha256,:profile FROM import_artifacts a WHERE NOT EXISTS(SELECT 1 FROM import_jobs j WHERE j.artifact_sha256=a.sha256)
 ), current_jobs AS (
- SELECT j.* FROM import_jobs j WHERE j.extractor_version=:extractor AND j.mapping_revision=:mapping
+ SELECT j.* FROM import_jobs j WHERE j.extractor_version=:extractor
+ AND (j.mapping_revision=:mapping OR (j.profile=:beta_profile AND j.mapping_revision=:beta_mapping))
  AND EXISTS(SELECT 1 FROM profiles p WHERE p.sha=j.artifact_sha256 AND p.profile=j.profile)
 ), current_doc AS (
  SELECT r.document,s.revision FROM run_catalog_state s JOIN run_catalog_revisions r ON r.id=s.revision WHERE s.id=1
@@ -299,7 +302,7 @@ def _section(db, sha, section, limit, after, params):
                 attempts=row['attempts'] if type(row['attempts']) is int and 0<=row['attempts']<1<<31 else None,
                 updated_utc_ns=str(row['updated_utc_ns']) if type(row['updated_utc_ns']) is int and 0<=row['updated_utc_ns']<1<<63 else None,
                 error_code=row['error_code'] if row['error_code'] in ERROR_CODES else 'other_import_error' if row['error_code'] else None,
-                supported_current_toolchain=row['profile']==PROFILE and row['extractor_version']==EXTRACTOR_VERSION and row['mapping_revision']==MAPPING_REVISION,
+                supported_current_toolchain=qualified_2027(row['profile'],row['extractor_version'],row['mapping_revision']),
                 retry=eligibility(job),latest_retry_request=_latest_retry(db,identity)))
         elif section=='runs':
             items.append(dict(run_id=identity,url='/api/v1/runs/'+identity,current_toolchain=bool(row['current_toolchain'])))

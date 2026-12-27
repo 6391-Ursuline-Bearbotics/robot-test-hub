@@ -6,7 +6,7 @@ import copy,hashlib,json,os,re,shutil,stat,time,sqlite3
 from pathlib import Path
 from .analysis import canonical,identity
 from .report_lookup import atomic,_normalized
-from .wpilog import PROFILE,EXTRACTOR_VERSION,MAPPING_REVISION
+from .wpilog import EXTRACTOR_VERSION,qualified_2027
 VERSION='stream-analysis-1'
 INPUT_FORMAT='stream-evidence-1'
 SELECTION='full_source_scoped_rows_1'
@@ -160,12 +160,12 @@ class StreamRunner:
   pins=[]
   for job_id in sorted(ids):
    job=_row(self.db,'SELECT * FROM import_jobs WHERE id=?',(job_id,))
-   if not job or job['state'] not in ('succeeded','succeeded_with_unsupported') or (job['profile'],job['extractor_version'],job['mapping_revision'])!=(PROFILE,EXTRACTOR_VERSION,MAPPING_REVISION):raise StreamError('stream_source_pins_invalid')
+   if not job or job['state'] not in ('succeeded','succeeded_with_unsupported') or not qualified_2027(job['profile'],job['extractor_version'],job['mapping_revision']) or pins and pins[0]['profile']!=job['profile']:raise StreamError('stream_source_pins_invalid')
    artifact=_row(self.db,'SELECT * FROM import_artifacts WHERE sha256=?',(job['artifact_sha256'],))
    if not artifact or not _hash(artifact['sha256']) or artifact['source_type'] not in ('SYNTHETIC','MANUAL_LOCAL','VERIFIED_TRANSFER'):raise StreamError('stream_source_pins_invalid')
    expected=dict(raw=f"raw/{artifact['sha256'][:2]}/{artifact['sha256']}.wpilog",dataset=f'derived/{job_id}/signals.jsonl',manifest=f'derived/{job_id}/manifest.json')
    if (artifact['relative_path'],job['dataset_path'],job['manifest_path'])!=(expected['raw'],expected['dataset'],expected['manifest']):raise StreamError('stream_source_pins_invalid')
-   pin=dict(import_job_id=job_id,source_sha256=artifact['sha256'],source_type=artifact['source_type'],profile=PROFILE,extractor_version=EXTRACTOR_VERSION,importer_version=EXTRACTOR_VERSION,mapping_revision=MAPPING_REVISION,files={})
+   pin=dict(import_job_id=job_id,source_sha256=artifact['sha256'],source_type=artifact['source_type'],profile=job['profile'],extractor_version=EXTRACTOR_VERSION,importer_version=EXTRACTOR_VERSION,mapping_revision=job['mapping_revision'],files={})
    for kind,digest in (('raw',artifact['sha256']),('dataset',job['dataset_sha256']),('manifest',job['manifest_sha256'])):
     if not _hash(digest):raise StreamError('stream_source_pins_invalid')
     signature=self._signature(self._path(expected[kind]))
@@ -418,7 +418,7 @@ class StreamRunner:
  def _manifest(self,rt,source):
   try:manifest=_json(bytes(rt['buffer']))
   except (ValueError,UnicodeError,RecursionError):raise StreamError('stream_manifest_invalid') from None
-  pin=source['pin'];expected=dict(schema_version=1,job_id=pin['import_job_id'],source_sha256=pin['source_sha256'],source_size_bytes=pin['files']['raw']['size_bytes'],raw_path=pin['files']['raw']['path'],source_type=pin['source_type'],extractor_version=EXTRACTOR_VERSION,profile=PROFILE,mapping_revision=MAPPING_REVISION,dataset_path=pin['files']['dataset']['path'],dataset_sha256=pin['files']['dataset']['sha256'])
+  pin=source['pin'];expected=dict(schema_version=1,job_id=pin['import_job_id'],source_sha256=pin['source_sha256'],source_size_bytes=pin['files']['raw']['size_bytes'],raw_path=pin['files']['raw']['path'],source_type=pin['source_type'],extractor_version=EXTRACTOR_VERSION,profile=pin['profile'],mapping_revision=pin['mapping_revision'],dataset_path=pin['files']['dataset']['path'],dataset_sha256=pin['files']['dataset']['sha256'])
   if type(manifest) is not dict or any(manifest.get(k)!=v for k,v in expected.items()):raise StreamError('stream_manifest_invalid')
   _ns(manifest.get('first_cycle_timestamp_ns'));_ns(manifest.get('last_cycle_timestamp_ns'));source['manifest']={key:manifest[key] for key in ('first_cycle_timestamp_ns','last_cycle_timestamp_ns')}
   if manifest.get('unsupported_types'):self._hazard(rt,'unsupported_source_types_present',source_sha256=pin['source_sha256'],stream_scope='full_source')
@@ -459,8 +459,8 @@ class StreamRunner:
     else:rt['phase']='manifest_publish'
     rt['manifest_ordinal']=-1;rt['manifest_hash']=hashlib.sha256();rt['manifest_bytes']=0
  def _descriptor(self,rt):
-  return dict(input_format=INPUT_FORMAT,framework=VERSION,profile=PROFILE,importer_version=EXTRACTOR_VERSION,extractor_version=EXTRACTOR_VERSION,
-   mapping_revision=MAPPING_REVISION,stream_id=rt['id'],generation=rt['generation'],source_type=rt['source_type'],
+  return dict(input_format=INPUT_FORMAT,framework=VERSION,profile=rt['sources'][0]['pin']['profile'],importer_version=EXTRACTOR_VERSION,extractor_version=EXTRACTOR_VERSION,
+   mapping_revision=rt['sources'][0]['pin']['mapping_revision'],stream_id=rt['id'],generation=rt['generation'],source_type=rt['source_type'],
    source_hashes=sorted({s['pin']['source_sha256'] for s in rt['sources']}),source_count=len(rt['sources']),
    source_pins=_portable([s['pin'] for s in rt['sources']]),context=rt['context'],run=rt['run'],selection_chain=rt['chain'],
    selected_rows=rt['scanned'],scanned_rows=rt['scanned'],selected_bytes=rt['selected_bytes'],chunk_count=rt['ordinal'],

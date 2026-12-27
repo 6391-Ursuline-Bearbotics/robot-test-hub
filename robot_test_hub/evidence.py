@@ -17,7 +17,7 @@ import sqlite3
 import tempfile
 import zipfile
 
-from .wpilog import records, _control
+from .wpilog import log_suffix, open_log, records, _control
 
 COLORS = ('#2b66a2', '#e5b31b', '#af2437', '#3f9e5b', '#80588e', '#d27c2c', '#4fb3bf', '#c9c9c9')
 LAYOUT_VERSION = '26.0.0'
@@ -34,7 +34,7 @@ def _fields(paths):
     found = {}
     for path in paths:
         active, generations = {}, {}
-        with open(path, 'rb') as stream:
+        with open_log(path) as stream:
             for record in records(stream, truncated_tail={}):
                 if record.entry == 0:
                     control = _control(record, active, generations)
@@ -98,9 +98,11 @@ def layout(card, fields):
             tabs.append(graph)
     tabs.append(_graph('Battery and power', fields, ['/SystemStats/BatteryVoltage'],
                        ['/SystemStats/BatteryCurrent', '/PowerDistribution/TotalCurrent'],
-                       ('/DriverStation/Enabled', '/SystemStats/BrownedOut')))
+                       ('/DriverStation/Enabled', '/SystemStats/BrownedOut', '/SystemStats/Faults/Brownout',
+                        '/SystemStats/Faults/Undervoltage')))
     tabs.append(_graph('Loop time and CAN', fields, ['/RealOutputs/LoggedRobot/FullCycleMS', '/RealOutputs/LoggedRobot/UserCodeMS'],
-                       ['/SystemStats/CANBus/Utilization']))
+                       ['/SystemStats/CANBus/Utilization',
+                        *(f'/SystemStats/Network/CAN{i}/Utilization' for i in range(5))]))
     tabs = [t for t in tabs if t]
     return {'hubs': [{'x': 0, 'y': 0, 'width': 1600, 'height': 1000,
                       'state': {'sidebar': {'width': 300, 'expanded': []},
@@ -118,7 +120,7 @@ def _readme(card, run, originals):
         lines.insert(3, f"Match: {card['match']['label']}")
     lines += ['What the hub noticed:'] + [f'  - {s}' for s in card.get('findings') or ['Nothing stood out.']] + ['']
     lines += ['How to look:',
-              '  1. Open AdvantageScope and open the .wpilog file in this folder (File > Open Log).',
+              '  1. Open AdvantageScope and open the .wpilog or .wpilogxz file in this folder (File > Open Log).',
               '  2. Load advantagescope-layout.json (File > Import Layout). It adds graphs for the parts named above.',
               '  3. Drag the timeline to the time range above. (The hub cannot jump there for you.)', '',
               'Files:'] + [f'  - {name}: unchanged original, SHA-256 {sha}' for name, sha in originals] + [
@@ -156,6 +158,8 @@ def build(root, run_id, card):
         listed = []
         for (sha, name), path in zip(originals, paths):
             clean = re.sub(r'[^A-Za-z0-9._-]', '_', Path(name).name) or sha + '.wpilog'
+            if log_suffix(path) == '.wpilogxz' and not clean.lower().endswith('.wpilogxz'):
+                clean += '.wpilogxz'
             if clean in used:
                 clean = sha[:12] + '-' + clean
             used.add(clean)

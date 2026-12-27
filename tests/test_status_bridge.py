@@ -89,6 +89,16 @@ class StatusBridgeProtocolTests(unittest.TestCase):
         self.publish(4)
         self.assertFalse(self.bridge.status().enabled)
 
+    def test_only_the_real_windows_clock_step_is_tolerated(self):
+        import time
+        self.assertEqual(self.bridge._clock_tolerance,.000001)
+        real=StatusBridge('127.0.0.1',5810,'synthetic-6391')
+        self.assertLessEqual(real._clock_tolerance,time.get_clock_info('monotonic').resolution+.000001)
+        self.bridge._clock_tolerance=.016
+        self.publish(1); self.publish(2,timestamp=1_000_030_000_000)  # 10 ms after the last clock step
+        self.assertIs(self.bridge.status().enabled,False)
+        self.assertLessEqual(self.bridge.status().observed_at,self.now)
+
     def test_nonadvancing_timestamp_bad_identity_and_future_fail_closed(self):
         self.publish(1); self.publish(2)
         self.publish(3,timestamp=1_000_001_000_000)

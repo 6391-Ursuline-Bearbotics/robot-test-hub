@@ -1,7 +1,7 @@
 """Find robot USB sticks with logs so a student can import them with one button.
 
 Lists removable drives (Windows drive type "removable"; /Volumes or /media mounts
-elsewhere), looks for .wpilog files near the top of each drive (bounded scan), and
+elsewhere), looks for .wpilog and .wpilogxz files near the top of each drive (bounded scan), and
 counts the ones that look new: no earlier import with the same file name and size.
 That count is only for the banner; the import itself identifies files by content
 hash, so a renamed or repeated file is never imported twice. Read-only: nothing on
@@ -20,7 +20,7 @@ import time
 MAX_DEPTH = 3
 MAX_ENTRIES = 5000
 CACHE_SECONDS = 4.0
-SUFFIX = '.wpilog'
+SUFFIXES = ('.wpilog', '.wpilogxz')
 
 
 TEST_DRIVES_ENV = 'ROBOT_TEST_HUB_USB_DRIVES'
@@ -64,7 +64,7 @@ def removable_drives():
 
 
 def scan(root):
-    """[(path, size)] of .wpilog files within MAX_DEPTH levels of root (bounded)."""
+    """[(path, size)] of .wpilog/.wpilogxz files within MAX_DEPTH levels of root (bounded)."""
     logs, seen, stack = [], 0, [(Path(root), 0)]
     while stack and seen < MAX_ENTRIES:
         folder, depth = stack.pop()
@@ -82,7 +82,7 @@ def scan(root):
                 if entry.is_dir() and depth < MAX_DEPTH and not entry.name.startswith(('.', '$')) \
                         and entry.name != 'System Volume Information':
                     stack.append((Path(entry.path), depth + 1))
-                elif entry.is_file() and entry.name.lower().endswith(SUFFIX):
+                elif entry.is_file() and entry.name.lower().endswith(SUFFIXES):
                     size = entry.stat().st_size
                     if size > 0:
                         logs.append((Path(entry.path), size))

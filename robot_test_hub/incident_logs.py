@@ -10,7 +10,7 @@ import time
 
 from .notebook import Notebook
 from .video_investigation import InvestigationError, digest, identity, integer, strict_json
-from .wpilog import PROFILE, EXTRACTOR_VERSION, MAPPING_REVISION
+from .wpilog import log_suffix, qualified_2027
 
 MAX_LOG_BYTES=16*1024**3
 SOURCES=('SYNTHETIC','MANUAL_LOCAL','VERIFIED_TRANSFER')
@@ -34,6 +34,7 @@ class VerifiedLog:
     def __init__(self,manager,stream,path,receipt,stamp):
         self.manager,self.stream,self.path,self.receipt,self.stamp=manager,stream,path,receipt,stamp
         self.deadline=manager.clock()+manager.stream_timeout
+        self.suffix=log_suffix(path)  # AdvantageScope opens compressed logs by this name.
 
     def read(self,count):
         self.manager._check(self.deadline)
@@ -140,8 +141,8 @@ class IncidentLogs:
         valid=(row['artifact_sha256']==pin['sha256'] and row['sha256']==pin['sha256'] and
             row['size_bytes']==pin['size_bytes'] and row['relative_path']==canonical and
             row['source_type']==pin['source_type'] and row['format_state']=='valid' and
-            row['state'] in ('succeeded','succeeded_with_unsupported') and row['profile']==PROFILE and
-            row['extractor_version']==EXTRACTOR_VERSION and row['mapping_revision']==MAPPING_REVISION)
+            row['state'] in ('succeeded','succeeded_with_unsupported') and
+            qualified_2027(row['profile'],row['extractor_version'],row['mapping_revision']))
         if not valid:
             result['error_code']='incident_log_catalog_conflict';return result
         try:

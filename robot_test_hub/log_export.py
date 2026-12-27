@@ -13,6 +13,7 @@ from pathlib import Path
 import sqlite3
 import time
 
+from .wpilog import XZ_MAGIC
 from .backup import _digest, _identity, _json, _owner, _path, _SHA, _sync_directory, _temporary, _write
 
 
@@ -24,6 +25,11 @@ class ExportInterrupted(ExportError):
     pass
 
 
+def _suffix(first_bytes):
+    """Shared name ending for a log's first six bytes, or None if it is not a log."""
+    return {b"WPILOG": ".wpilog", XZ_MAGIC: ".wpilogxz"}.get(first_bytes)
+
+
 def _metadata(path):
     value = json.loads(path.read_text(encoding="utf-8"))
     if (not isinstance(value, dict) or type(value.get("schema_version")) is not int or value.get("schema_version") != 1
@@ -31,7 +37,7 @@ def _metadata(path):
             or type(value.get("size_bytes")) is not int or value["size_bytes"] < 12
             or type(value.get("published_utc_ns")) is not int
             or not isinstance(value.get("original_name"), str)
-            or value.get("wpilog") != value["sha256"] + ".wpilog"
+            or value.get("wpilog") not in (value["sha256"] + ".wpilog", value["sha256"] + ".wpilogxz")
             or path.name != value["sha256"] + ".json"):
         raise ExportError("Invalid original-log export metadata")
     return value
@@ -46,7 +52,7 @@ def verify(path):
     if _digest(original) != (value["sha256"], value["size_bytes"]):
         raise ExportError("Shared original integrity mismatch")
     with original.open("rb") as stream:
-        if stream.read(6) != b"WPILOG":
+        if _suffix(stream.read(6)) != original.suffix:
             raise ExportError("Shared original is not a WPILOG")
     return {"state": "verified", "sha256": value["sha256"], "size_bytes": value["size_bytes"],
             "cloud_upload_confirmed": False}
@@ -185,19 +191,22 @@ class LogExporter:
                     sha = row["sha256"]
                     folder = _path(self.destination, "logs/" + sha[:2])
                     folder.mkdir(parents=True, exist_ok=True)
-                    target = _path(folder, sha + ".wpilog")
                     metadata_path = _path(folder, sha + ".json")
                     receipt = _path(self.receipts, sha + ".json")
                     cached = _metadata(receipt) if receipt.exists() else None
                     if cached and cached["size_bytes"] != row["size"]:
                         raise ExportError("Local export receipt conflicts")
+                    source = _path(self.source, row["path"])
+                    if cached is not None:
+                        suffix = Path(cached["wpilog"]).suffix
+                    else:
+                        with source.open("rb") as stream:
+                            suffix = _suffix(stream.read(6)) if row["size"] >= 12 else None
+                    target = _path(folder, sha + (suffix or ".wpilog"))
                     complete = (cached is not None and target.is_file() and target.stat().st_size == row["size"]
                                 and metadata_path.is_file() and metadata_path.read_bytes() == _json(cached))
                     if not complete:
-                        source = _path(self.source, row["path"])
-                        with source.open("rb") as stream:
-                            is_wpilog = row["size"] >= 12 and stream.read(6) == b"WPILOG"
-                        if not is_wpilog:
+                        if suffix is None:
                             self._emit(skipped_files=self.snapshot["skipped_files"] + 1,
                                        pending_files=self.snapshot["pending_files"] - 1,
                                        pending_bytes=self.snapshot["pending_bytes"] - row["size"])
@@ -212,7 +221,7 @@ class LogExporter:
                             metadata = existing
                         if metadata is None:
                             metadata = {"schema_version": 1, "sha256": sha, "size_bytes": row["size"],
-                                        "original_name": row["name"], "wpilog": sha + ".wpilog",
+                                        "original_name": row["name"], "wpilog": target.name,
                                         "published_utc_ns": time.time_ns()}
                         self._copy(source, target, row)
                         self._check_stop()
@@ -225,7 +234,7 @@ class LogExporter:
                     name = cached["original_name"]
                     if name.lstrip().startswith(("=", "+", "-", "@")):
                         name = "'" + name
-                    index.append((name, "logs/" + sha[:2] + "/" + sha + ".wpilog",
+                    index.append((name, "logs/" + sha[:2] + "/" + target.name,
                                   sha, row["size"], str(cached["published_utc_ns"])))
                     self._emit(copied_files=self.snapshot["copied_files"] + 1,
                                pending_files=self.snapshot["pending_files"] - 1,

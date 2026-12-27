@@ -10,6 +10,9 @@ import time
 
 from .collector import RobotStatus
 
+# What the robot says about its own USB log. "writing" only means the file is open.
+USB_WRITE_HEALTH = ('unavailable', 'waiting_for_usb', 'writing', 'failed')
+
 
 class StatusInbox:
     def __init__(self, robot_id, *, runtime_mode='REAL', clock=time.monotonic, link_profile='unqualified'):
@@ -23,9 +26,11 @@ class StatusInbox:
         self.proven=False
         self.latest=RobotStatus(None,0,'unknown',0,False)
         self.error_code='awaiting_advancing_robot_status'
+        self.usb_write_health=None  # None: this robot's code does not say, or no current status.
 
     def disconnect(self):
         with self.lock:
+            self.usb_write_health=None
             self.proven=False
             self.previous=None
             self.latest=RobotStatus(None,self.latest.observed_at,self.latest.boot_id,self.latest.generation,False)
@@ -66,8 +71,11 @@ class StatusInbox:
                 self.latest=RobotStatus(value['enabled'] if self.proven else None,self.clock(),value['boot_id'],
                     value['mode_generation'],value['transfer_allowed'] and self.proven,value['sequence'],self.link_profile)
                 self.error_code=None if self.proven else 'awaiting_advancing_robot_status'
+                health=value.get('usb_write_health')
+                self.usb_write_health=health if self.proven and health in USB_WRITE_HEALTH else None
             except (ValueError,TypeError,KeyError,OverflowError,RecursionError):
                 self.proven=False
+                self.usb_write_health=None
                 self.latest=RobotStatus(None,self.latest.observed_at,self.latest.boot_id,self.latest.generation,False)
                 self.error_code='invalid_robot_status'
             return self.latest
@@ -75,3 +83,7 @@ class StatusInbox:
     def status(self):
         with self.lock:
             return self.latest
+
+    def usb_health(self):
+        with self.lock:
+            return self.usb_write_health

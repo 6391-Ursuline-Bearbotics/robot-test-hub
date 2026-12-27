@@ -25,6 +25,8 @@ class LiveSource(SFTPSource):
         diagnostics = getattr(self.status_provider, 'diagnostics', None)
         if diagnostics is not None:
             details['status_reader'] = diagnostics()
+        inbox = getattr(self.status_provider,'inbox',self.status_provider)
+        details['usb_write_health'] = inbox.usb_health() if hasattr(inbox,'usb_health') else None
         return details
 
 

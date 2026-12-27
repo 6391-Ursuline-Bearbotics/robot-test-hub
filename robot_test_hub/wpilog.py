@@ -1,4 +1,4 @@
-"""Strict, portable extractor for the explicitly qualified Alpha7/AK Alpha6 profile.
+"""Strict, portable extractor for the explicitly qualified 2027 and 2026 log profiles.
 
 No robot code, official iterator, timestamps inferred from filenames, or replay-held
 observations. Wire units and table payload units are distinct throughout.
@@ -8,6 +8,7 @@ from __future__ import annotations
 from decimal import Decimal, ROUND_HALF_EVEN
 from functools import lru_cache
 import json
+import lzma
 import math
 from pathlib import Path
 import re
@@ -42,7 +43,26 @@ ALIASES = {
 # record in that logger cycle.
 PROFILE_AKIT26 = "wpilib-2026_akit-26"
 MAPPING_REVISION_AKIT26 = "akit26-aliases-1"
-PROFILE_MAPPINGS = {PROFILE: MAPPING_REVISION, PROFILE_AKIT26: MAPPING_REVISION_AKIT26}
+# WPILib 2027 beta 1 with AdvantageKit 27 beta 1. Same wire format and Test Hub fields
+# as Alpha 7, plus: XZ-compressed .wpilogxz files (normally without an end marker,
+# because robots are switched off while recording), library versions recorded in the
+# log, a field frame rotated 180 degrees, and embedded vendor logs ("log:hoot").
+PROFILE_BETA1 = "wpilib-2027.1-1.0-beta_akit-27.0.0-beta-1"
+MAPPING_REVISION_BETA1 = "beta1-aliases-1"
+PROFILE_MAPPINGS = {PROFILE: MAPPING_REVISION, PROFILE_AKIT26: MAPPING_REVISION_AKIT26,
+                    PROFILE_BETA1: MAPPING_REVISION_BETA1}
+# Profiles the 2027 analyzers accept. Each keeps its own identity in every result.
+PROFILES_2027 = (PROFILE, PROFILE_BETA1)
+VERSION_FIELDS = {"wpilib": "/SystemStats/Versions/WPILib", "akit": "/SystemStats/Versions/AdvantageKit"}
+VENDOR_LOG_TYPE = re.compile(r"log:[a-z0-9]{1,32}")
+
+
+def qualified_2027(profile, extractor_version, mapping_revision):
+    """True for the exact current profile/extractor/mapping triples the 2027 analyzers accept."""
+    return (profile in PROFILES_2027 and extractor_version == EXTRACTOR_VERSION
+            and mapping_revision == (MAPPING_REVISION if profile == PROFILE else PROFILE_MAPPINGS[profile]))
+
+
 ALIASES_AKIT26 = {
     "enabled": "/DriverStation/Enabled", "ds_autonomous": "/DriverStation/Autonomous",
     "ds_test": "/DriverStation/Test", "fms_attached": "/DriverStation/FMSAttached",
@@ -79,6 +99,10 @@ ODOMETRY_ARRAY_TIMESTAMPS.update({f"/Drive/Module{i}/OdometryTurnPositions": f"/
 POSE_FIELDS = {"/Drive/Pose", "/Drive/PoseArray", "/RealOutputs/Odometry/Robot",
                "/ReplayOutputs/Odometry/Robot", "/RealOutputs/Odometry/TrajectorySetpoint",
                "/ReplayOutputs/Odometry/TrajectorySetpoint"}
+FIELD_FRAME_2026 = "2026-rebuilt-blue-origin"
+# Origin at the field centre, +X toward the blue alliance wall. Not convertible to the
+# 2026 frame by relabelling: positions differ by a translation and a 180 degree turn.
+FIELD_FRAME_2027 = "wpilib-2027-field-center-x-toward-blue"
 LONG_NS_FIELDS = {f"/{category}/TestHub/RobotMonotonicNs" for category in ("RealOutputs", "ReplayOutputs")}
 
 
@@ -107,7 +131,135 @@ class Record(NamedTuple):
 
 
 READ_CHUNK_BYTES = 1024 * 1024
+XZ_MAGIC = b"\xfd7zXZ\x00"
+XZ_FOOTER = b"YZ"
+XZ_MEMORY_LIMIT = 256 * 1024 * 1024
+# A power cut can leave the end of a file allocated but never written (zeros).
+MIN_ZERO_FILL_BYTES = 512
 MAX_RECORD_HEADER_BYTES = 1 + 4 + 4 + 8
+
+
+def is_compressed(path):
+    with Path(path).open("rb") as stream:
+        return stream.read(len(XZ_MAGIC)) == XZ_MAGIC
+
+
+def log_suffix(path):
+    """File name ending AdvantageScope needs for these bytes."""
+    return ".wpilogxz" if is_compressed(path) else ".wpilog"
+
+
+class XzLog:
+    """Forward-only reader of the WPILOG inside a .wpilogxz, with bounded memory.
+
+    Offsets are positions in the decompressed WPILOG. A missing end marker is recorded
+    in `incomplete`, not raised: AdvantageKit only writes it on a clean program exit.
+    Damaged compressed data still raises FormatError.
+    """
+    def __init__(self, path):
+        self.raw = Path(path).open("rb")
+        self.decoder = lzma.LZMADecompressor(lzma.FORMAT_XZ, memlimit=XZ_MEMORY_LIMIT)
+        self.buffer, self.position, self.done, self.incomplete = bytearray(), 0, False, None
+        self.raw.seek(0, 2)
+        self.size = self.raw.tell()
+        self.zero_fill = self._zero_fill()
+        self.remaining = self.size - self.zero_fill
+        self.raw.seek(0)
+
+    def _zero_fill(self):
+        # A finished XZ file ends with "YZ" and compressed data never holds a long zero run.
+        count, end = 0, self.size
+        while end:
+            start = max(0, end - READ_CHUNK_BYTES)
+            self.raw.seek(start)
+            block = self.raw.read(end - start)
+            kept = len(block.rstrip(b"\0"))
+            count += len(block) - kept
+            if kept:
+                break
+            end = start
+        return count if count >= MIN_ZERO_FILL_BYTES else 0
+
+    def _more(self):
+        if self.decoder.eof:
+            rest = self.decoder.unused_data + self.raw.read(READ_CHUNK_BYTES)
+            if rest.strip(b"\0"):
+                raise FormatError("Unexpected data after the end of the compressed log")
+            self.done = True
+            return
+        data = b""
+        if self.decoder.needs_input:
+            data = self.raw.read(min(READ_CHUNK_BYTES, self.remaining))
+            self.remaining -= len(data)
+            if not data:
+                self.done = True
+                self.incomplete = {"compressed_bytes": self.size, "zero_filled_bytes": self.zero_fill}
+                return
+        try:
+            self.buffer += self.decoder.decompress(data, READ_CHUNK_BYTES)
+        except lzma.LZMAError as error:
+            raise FormatError(f"Damaged compressed log data near byte {self.raw.tell()}") from error
+
+    def read(self, count):
+        while len(self.buffer) < count and not self.done:
+            self._more()
+        data = bytes(self.buffer[:count])
+        del self.buffer[:count]
+        self.position += len(data)
+        return data
+
+    def tell(self):
+        return self.position
+
+    def seek(self, offset, whence=0):
+        if (offset, whence) != (0, 2):
+            raise ValueError("Compressed logs can only be read forward")
+        while self.read(READ_CHUNK_BYTES):
+            pass
+        return self.position
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.raw.close()
+
+
+def open_log(path):
+    """The WPILOG byte stream of a .wpilog or .wpilogxz, chosen by content, not by name."""
+    return XzLog(path) if is_compressed(path) else Path(path).open("rb")
+
+
+def recorded_versions(path, *, max_records=20000):
+    """Library versions an AdvantageKit 27 beta (or later) log states about itself."""
+    active, generations, found = {}, {}, {}
+    try:
+        with open_log(path) as stream:
+            for record in records(stream, truncated_tail={}):
+                if record.entry == 0:
+                    _control(record, active, generations)
+                    continue
+                entry = active.get(record.entry)
+                for name, field in VERSION_FIELDS.items():
+                    if entry and entry["field"] == field and entry["type"] == "string":
+                        found[name] = _text(record.payload)
+                if len(found) == len(VERSION_FIELDS) or record.index >= max_records:
+                    break
+    except (OSError, ValueError):
+        pass  # The import itself reports what is wrong with the file.
+    return found
+
+
+def select_profile(path):
+    """Profile named by the versions recorded in the log; Alpha 7 when none are recorded.
+
+    An unknown version gives its own (unsupported) profile name rather than the nearest
+    known one, so the import is refused with the versions stated and can be retried later.
+    """
+    found = recorded_versions(path)
+    if len(found) == len(VERSION_FIELDS) and all(re.fullmatch(r"[A-Za-z0-9.+-]{1,64}", v) for v in found.values()):
+        return f"wpilib-{found['wpilib']}_akit-{found['akit']}"
+    return PROFILE
 
 
 def _read(stream, count, label):
@@ -159,6 +311,17 @@ def records(stream, max_record_bytes=MAX_RECORD_BYTES, truncated_tail=None):
             return
         offset = base + pos
         flag = buffer[pos]
+        if flag == 0 and truncated_tail is not None and truncated_tail.get("allow_zero_fill"):
+            # An all-zero record header is never valid; accept it only as zeros up to the end.
+            rest, total = buffer[pos:], len(buffer) - pos
+            while rest and not rest.strip(b"\0"):
+                rest = stream.read(READ_CHUNK_BYTES)
+                total += len(rest)
+            if not rest and total >= MIN_ZERO_FILL_BYTES:
+                truncated_tail.update(offset=offset, bytes=total, reason="Zero-filled end of file")
+                return
+            if rest and total > len(buffer) - pos:
+                raise FormatError(f"Zero-filled gap in the log at byte {offset}")
         if flag & 0x80:
             raise FormatError(f"Reserved record header flag at byte {offset}")
         entry_end = pos + 1 + (flag & 3) + 1
@@ -439,12 +602,17 @@ def extract(path: Path, profile=PROFILE):
     if profile == PROFILE_AKIT26:
         yield from _extract_akit26(Path(path))
         return
-    if profile != PROFILE:
+    if profile not in PROFILES_2027:
         raise UnsupportedProfile(f"Unsupported format profile: {profile}")
-    schemas, active, generations = {}, {}, {}
+    beta = profile == PROFILE_BETA1
+    if not beta and is_compressed(path):
+        raise UnsupportedProfile("Compressed .wpilogxz logs need the AdvantageKit 27 beta profile")
+    opener = open_log if beta else (lambda p: Path(p).open("rb"))
+    field_frame = FIELD_FRAME_2027 if beta else FIELD_FRAME_2026
+    schemas, active, generations, versions = {}, {}, {}, {}
     found_timestamp = False
-    with Path(path).open("rb") as stream:
-        for record in records(stream):
+    with opener(path) as stream:
+        for record in records(stream, truncated_tail={"allow_zero_fill": True} if beta else None):
             if record.entry == 0:
                 _control(record, active, generations)
                 continue
@@ -464,6 +632,8 @@ def extract(path: Path, profile=PROFILE):
             if entry["field"] == "/Metadata/FixtureProfile":
                 if entry["type"] != "string" or _text(record.payload) != profile:
                     raise UnsupportedProfile("Embedded profile differs from selected profile")
+            if beta and entry["field"] in VERSION_FIELDS.values() and entry["type"] == "string":
+                versions[entry["field"]] = _text(record.payload)
             if entry["type"] == "structschema":
                 name = entry["field"].removeprefix("/.schema/struct:")
                 schema = _text(record.payload)
@@ -472,10 +642,16 @@ def extract(path: Path, profile=PROFILE):
                 schemas[name] = schema
     if not found_timestamp:
         raise UnsupportedProfile("No qualified AdvantageKit /Timestamp entry")
+    if beta:
+        wpilib, akit = (versions.get(field) for field in VERSION_FIELDS.values())
+        if f"wpilib-{wpilib}_akit-{akit}" != profile:
+            raise UnsupportedProfile(f"Log records WPILib {wpilib or 'not recorded'} and AdvantageKit "
+                                     f"{akit or 'not recorded'}, not the selected profile")
     structs, active, generations, state = Structs(schemas), {}, {}, {}
     cycle, timestamp_index, previous_timestamp, lengths = None, None, None, None
-    with Path(path).open("rb") as stream:
-        for record in records(stream):
+    tail = {"allow_zero_fill": True} if beta else None
+    with opener(path) as stream:
+        for record in records(stream, truncated_tail=tail):
             base = {"record_index": record.index, "byte_offset": record.offset,
                     "record_timestamp_ns": str(record.timestamp_us * 1000)}
             if record.entry == 0:
@@ -493,8 +669,10 @@ def extract(path: Path, profile=PROFILE):
             entry = dict(active[record.entry])
             field = entry["field"]
             unsupported = None
+            vendor_log = beta and VENDOR_LOG_TYPE.fullmatch(entry["type"]) is not None
             try:
-                value = decode(entry["type"], record.payload, structs)
+                # Another tool's log bytes: note the size; the bytes stay in the original.
+                value = len(record.payload) if vendor_log else decode(entry["type"], record.payload, structs)
             except UnsupportedType as error:
                 value, unsupported = None, str(error)
             if field == "/Timestamp":
@@ -515,6 +693,9 @@ def extract(path: Path, profile=PROFILE):
                 row["raw_hex"] = record.payload.hex()
             if unsupported:
                 row["unavailable_reason"] = unsupported
+            if vendor_log:
+                row.update(unit="bytes", unit_source="explicit_profile_mapping",
+                           value_representation="vendor_log_chunk_size")
             if field in LONG_NS_FIELDS and row["unit"] is None:
                 row["unit"], row["unit_source"] = "nanoseconds", "explicit_profile_mapping"
             if row["unit"] == "nanoseconds" and entry["type"] in ("int64", "int64[]") and unsupported is None:
@@ -529,7 +710,7 @@ def extract(path: Path, profile=PROFILE):
             if field in ODOMETRY_ARRAY_TIMESTAMPS:
                 row["sample_timestamp_field"] = ODOMETRY_ARRAY_TIMESTAMPS[field]
             if field in POSE_FIELDS:
-                row["coordinate_frame"] = "2026-rebuilt-blue-origin"
+                row["coordinate_frame"] = field_frame
                 row["coordinate_frame_source"] = "explicit_profile_mapping"
             _canonical(row)
             if field not in state:
@@ -538,6 +719,15 @@ def extract(path: Path, profile=PROFILE):
             yield row
         if cycle is not None:
             yield from _cycle_rows(cycle, timestamp_index, state, lengths=_length_fields(state))
+        incomplete = getattr(stream, "incomplete", None)
+    if tail and "offset" in tail:
+        yield {"kind": "quality", "cycle_timestamp_ns": str(cycle) if cycle is not None else None,
+               "field": None, "reason": "Final record cut off (log ended mid-write, usually power loss)",
+               "truncated_tail_offset": tail["offset"], "truncated_tail_bytes": tail["bytes"]}
+    if incomplete:
+        yield {"kind": "quality", "cycle_timestamp_ns": str(cycle) if cycle is not None else None, "field": None,
+               "reason": "Compressed log has no end marker (robot switched off while recording); read up to the cut",
+               **incomplete}
 
 
 def _observation(record, entry, structs, cycle):
@@ -629,7 +819,7 @@ def _extract_akit26(path):
             if field in ODOMETRY_ARRAY_TIMESTAMPS:
                 row["sample_timestamp_field"] = ODOMETRY_ARRAY_TIMESTAMPS[field]
             if field in POSE_FIELDS:
-                row["coordinate_frame"] = "2026-rebuilt-blue-origin"
+                row["coordinate_frame"] = FIELD_FRAME_2026
                 row["coordinate_frame_source"] = "explicit_profile_mapping"
             _canonical(row)
             if field not in state:

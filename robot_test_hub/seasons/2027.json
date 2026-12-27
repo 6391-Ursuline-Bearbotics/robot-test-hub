@@ -2,7 +2,7 @@
   "schema_version": 1,
   "season": 2027,
   "game": "REBUILT",
-  "profiles": ["wpilib-2027.0.0-alpha-7_akit-27.0.0-alpha-6"],
+  "profiles": ["wpilib-2027.0.0-alpha-7_akit-27.0.0-alpha-6", "wpilib-2027.1-1.0-beta_akit-27.0.0-beta-1"],
   "notes": "Robot code from the 2027 repository logs PracticeEvents counters (frc.robot.hub.PracticeEvents) when the indexer starts FEED and when the intake starts INTAKE. A volley is one FEED, not a count of game pieces.",
   "actions": {
     "Intake": {"label": "intake started", "signal": "/RealOutputs/PracticeEvents/IntakeCount", "detect": "counter"},

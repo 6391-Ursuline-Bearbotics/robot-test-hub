@@ -19,7 +19,7 @@ The first configuration details to collect are the laptop/archive location, robo
 ## Prepare the laptop
 
 - [ ] Clone robot-test-hub or obtain a [verified complete-source release](RELEASE_ASSEMBLY.md). Keep the complete extracted tree: the live status reader needs tools/status_bridge. A wheel alone is insufficient.
-- [ ] Install Python 3.10+ and the pinned WPILib 2027 Alpha 7 installation with its Java 25 runtime.
+- [ ] Install Python 3.10+ and the pinned WPILib 2027 Alpha 7 installation with its Java 25 runtime. Keep it even when the robot uses the 2027 beta: the live status reader uses these exact libraries.
 - [ ] Create the hub's Python virtual environment and install transport and analytics dependencies from the repository root:
 
 ~~~powershell
@@ -36,6 +36,17 @@ python -m venv .venv
 - [ ] Save the confirmed settings in the [private Windows launch profile](WINDOWS_SETUP.md), then run CheckHub and use StartHub/OpenHub/StopHub for daily operation. Keep startup manual for the first bench trial. Optional [current-user sign-in startup](WINDOWS_STARTUP.md) has a separate qualification step below; Windows service hosting remains unfinished.
 
 Do not supply video-config, video-media-config, or marker-config for the first trial. Camera recording and robot note delivery are separate opt-ins; local notebook notes can still be used.
+
+## First bench check on the 2027 beta
+
+Do this before relying on beta logs. Robot on blocks for any driving.
+
+- [ ] Install WPILib 2027.1-1.0-beta and FIRST Driver Station 2027.1.0-beta, and flash Systemcore image 2027.1.0-beta. Update CTRE device firmware to match the Phoenix release.
+- [ ] Confirm the USB stick mounts. Unreliable USB 3 mounting is a known issue in this beta, so try a USB 2 stick or port if it does not. The hub should not say the robot is waiting for a stick.
+- [ ] Record one short auto and one short teleop, disable, then switch the robot off normally. Import the `.wpilogxz` and open the same file in AdvantageScope.
+- [ ] Record again and cut power while enabled on blocks. Confirm the hub imports the run up to the cut.
+- [ ] Compare the hub's CAN load, battery low point and any controller faults with AdvantageScope.
+- [ ] Check the drive direction on blue and red, and that reset-gyro behaves as drivers expect: the 2027 field frame is turned 180 degrees.
 
 ## Prepare automatic collection on the robot
 

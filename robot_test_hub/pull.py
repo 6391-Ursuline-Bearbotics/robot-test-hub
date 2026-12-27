@@ -16,7 +16,7 @@ import threading
 import time
 import uuid
 
-NAME = re.compile(r'[A-Za-z0-9._-]{1,200}\.wpilog')
+NAME = re.compile(r'[A-Za-z0-9._-]{1,200}\.wpilog(?:xz)?')
 CHUNK = 256 * 1024
 MAX_LISTED_ENTRIES = 4096
 
@@ -246,7 +246,7 @@ def _download(sftp, config, name, size, mtime, session, permission, progress, re
         if after != before:
             raise PullError('source_changed')
         _check(permission)
-        final = part.with_suffix('.wpilog')
+        final = part.with_suffix(PurePosixPath(name).suffix)
         # Hard-link publication is exclusive; no replacement of prior evidence.
         os.link(part, final)
         record['snapshot_path'] = str(final)
@@ -271,7 +271,6 @@ def collect(root, db, config, *, permission=None, bulk_slot=None, include_newest
     Interrupted partials are retained, never appended/resumed as immutable files.
     """
     from .import_folder import import_paths, summarize
-    from .wpilog import PROFILE
     if permission is None or not callable(getattr(permission, 'check', None)):
         raise PullError('Fresh disabled permission is required')
     if not callable(bulk_slot):
@@ -328,7 +327,7 @@ def collect(root, db, config, *, permission=None, bulk_slot=None, include_newest
     # Captured bytes are local evidence: later permission loss must not discard
     # earlier complete snapshots or prevent their local import.
     for path,name in downloaded:
-        imported = import_paths(root, db, [path], profile=profile or PROFILE, source_type='MANUAL_LOCAL')[0]
+        imported = import_paths(root, db, [path], profile=profile, source_type='MANUAL_LOCAL')[0]
         results.append(imported)
         receipts.append(_receipt(session,dict(base,state='imported',snapshot_path=str(path),import_result=imported)))
     import_attention = any(r['state'] not in ('succeeded','succeeded_with_unsupported') for r in results)

@@ -29,7 +29,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from robot_test_hub.wpilog import records, _control  # noqa: E402
+from robot_test_hub.wpilog import log_suffix, open_log, records, _control  # noqa: E402
 
 JAVA_HOME = r'C:\Users\Public\wpilib\2027_alpha7\jdk'
 # AdvantageKit's own timing/console outputs and the Test Hub status bridge (live clock,
@@ -41,7 +41,7 @@ def outputs(path, category, prefixes=()):
     """{key: {timestamp_us: (type, payload)}} for /<category>/<key> fields."""
     head = f'/{category}/'
     active, generations, out = {}, {}, {}
-    with open(path, 'rb') as stream:
+    with open_log(path) as stream:
         for record in records(stream, truncated_tail={}):
             if record.entry == 0:
                 _control(record, active, generations)
@@ -97,13 +97,15 @@ def replay(robot_repo, commit, log, workdir):
     subprocess.run(['git', '-C', str(robot_repo), 'worktree', 'add', '--detach', str(tree), commit], check=True,
                    capture_output=True)
     try:
-        copy = Path(workdir) / f'{commit[:12]}.wpilog'
+        copy = Path(workdir) / (commit[:12] + log_suffix(log))
         shutil.copyfile(log, copy)
         env = dict(os.environ, JAVA_HOME=os.environ.get('JAVA_HOME', JAVA_HOME))
         gradle = tree / ('gradlew.bat' if os.name == 'nt' else 'gradlew')
         result = subprocess.run([str(gradle), 'replayLog', f'-PreplayLog={copy}', '--console=plain'], cwd=tree, env=env,
                                 capture_output=True, text=True, timeout=1800)
         produced = copy.with_name(copy.stem + '_sim.wpilog')
+        # Robot code may write the replay output compressed.
+        produced = next((p for p in (produced, produced.with_suffix('.wpilogxz')) if p.is_file()), produced)
         if not produced.is_file():
             raise RuntimeError(f'Replay at {commit} produced no output log:\n' + result.stdout[-2000:] + result.stderr[-2000:])
         return produced

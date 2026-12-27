@@ -95,7 +95,7 @@ def _validate(values):
 
 
 def test_connection(values, folder):
-    """Read-only: log in with the pinned key and count .wpilog files in the log folder."""
+    """Read-only: log in with the pinned key and count .wpilog/.wpilogxz files in the log folder."""
     from .pull import connect, NAME
     from .sftp_source import SFTPConfig
     clean = _validate(values)

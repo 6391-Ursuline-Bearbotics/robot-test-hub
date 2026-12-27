@@ -234,6 +234,8 @@ class Summarizer:
             queried+=int(not reused)
             manifests=[json.loads(_path(self.root,job["manifest_path"]).read_text(encoding="utf-8")) for job in jobs]
             raw_types={m["source_type"] for m in manifests}
+            run_profiles={m.get("profile",PROFILE) for m in manifests}
+            run_profile=run_profiles.pop() if len(run_profiles)==1 else "mixed-unqualified"
             source_type=("synthetic" if "SYNTHETIC" in raw_types else
                          "simulation" if run["runtime_mode"]=="SIM" else
                          "real" if run["runtime_mode"]=="REAL" else "historical")
@@ -252,7 +254,7 @@ class Summarizer:
             context["maintenance_references"]=[event for event in context.get("maintenance_references") or []
                 if int(event["effective_utc_ns"])<=int(selected.get("start_utc_ns","0"))]
             context.update(robot_id=run["robot_id"],runtime_mode=run["runtime_mode"],source_type=source_type,
-                           profile=PROFILE,policy=policy,analysis_plan_id=plan.get("id") if plan else None)
+                           profile=run_profile,policy=policy,analysis_plan_id=plan.get("id") if plan else None)
             cohort=None if reasons else identity(context)
             outputs.append({"run":run,"source_type":source_type,"context":context,"cohort_id":cohort,
                             "comparison_unavailable":sorted(set(reasons)),"source_sha256":sorted({m["source_sha256"] for m in manifests}),

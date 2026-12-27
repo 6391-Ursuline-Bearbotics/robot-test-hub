@@ -14,9 +14,9 @@ from pathlib import Path
 from .importer import ArchiveConflict, Importer, install_schema
 from .pipeline import Pipeline
 from .storage import DataRootOwner, open_catalog
-from .wpilog import PROFILE
+from .wpilog import PROFILE, select_profile
 
-SUFFIX = ".wpilog"
+SUFFIXES = (".wpilog", ".wpilogxz")  # The second is AdvantageKit 27's compressed default.
 MAX_PIPELINE_TICKS = 1000
 OK_STATES = ("succeeded", "succeeded_with_unsupported")
 
@@ -27,19 +27,22 @@ def find_logs(folder: Path):
     if folder.is_file():
         candidates = [folder]
     elif folder.is_dir():
-        candidates = sorted(path for path in folder.rglob("*") if path.suffix.lower() == SUFFIX)
+        candidates = sorted(path for path in folder.rglob("*") if path.suffix.lower() in SUFFIXES)
     else:
         raise FileNotFoundError(f"Folder not found: {folder}")
     return [path for path in candidates if path.is_file() and not path.is_symlink() and path.stat().st_size > 0]
 
 
-def import_paths(root: Path, db, paths, *, profile=PROFILE, source_type="MANUAL_LOCAL", progress=None):
-    """Import each path, continuing past failures. Returns one result per path."""
+def import_paths(root: Path, db, paths, *, profile=None, source_type="MANUAL_LOCAL", progress=None):
+    """Import each path, continuing past failures. Returns one result per path.
+
+    With no profile given, each log's own recorded library versions choose it.
+    """
     importer = Importer(root, db)
     results = []
     for index, path in enumerate(paths):
         try:
-            job = importer.import_file(path, profile=profile, source_type=source_type)
+            job = importer.import_file(path, profile=profile or select_profile(path), source_type=source_type)
             result = {"file": str(path), "state": job["state"], "job_id": job["id"],
                       "error_code": job.get("error_code"), "error": job.get("error")}
         except (OSError, ValueError, ArchiveConflict) as error:
@@ -87,12 +90,13 @@ def summarize(results):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("folder", type=Path, help="Folder (searched recursively) or a single .wpilog file")
+    parser.add_argument("folder", type=Path, help="Folder (searched recursively) or a single .wpilog/.wpilogxz file")
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--data-dir", type=Path)
     target.add_argument("--launch-profile", type=Path, help="Private launch.json used by StartHub.cmd")
-    parser.add_argument("--profile", default=PROFILE,
-                        help=f"Exact library/schema profile of these logs (default {PROFILE}); never inferred")
+    parser.add_argument("--profile",
+                        help="Exact library/schema profile of these logs. By default the library versions "
+                             f"recorded in each log choose it; logs that record none are read as {PROFILE}")
     parser.add_argument("--synthetic", action="store_true", help="Assert these are invented test logs (provenance label)")
     parser.add_argument("--no-process", action="store_true", help="Archive and import only; skip run indexing and checks")
     parser.add_argument("--json", action="store_true", help="Print one JSON document instead of progress lines")

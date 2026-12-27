@@ -17,7 +17,7 @@ from .importer import EXTRACTOR_VERSION, MAPPING_REVISION
 from .runs import RunCatalog
 from .storage import DataRootOwner, open_catalog
 from .summaries import FILES, Summarizer
-from .wpilog import PROFILE
+from .wpilog import PROFILE,PROFILE_BETA1,MAPPING_REVISION_BETA1
 
 
 class AnalyticsWorker:
@@ -45,8 +45,8 @@ class AnalyticsWorker:
             return self.emit(state="paused")
         imports=[dict(row) for row in self.db.execute("""SELECT * FROM import_jobs
             WHERE state IN ('succeeded','succeeded_with_unsupported')
-            AND profile=? AND extractor_version=? AND mapping_revision=? ORDER BY created_utc_ns""",
-            (PROFILE,EXTRACTOR_VERSION,MAPPING_REVISION))]
+            AND extractor_version=? AND ((profile=? AND mapping_revision=?) OR (profile=? AND mapping_revision=?)) ORDER BY created_utc_ns""",
+            (EXTRACTOR_VERSION,PROFILE,MAPPING_REVISION,PROFILE_BETA1,MAPPING_REVISION_BETA1))]
         ready=[];pending=[];retry=0
         now=time.time_ns()
         for job in imports:

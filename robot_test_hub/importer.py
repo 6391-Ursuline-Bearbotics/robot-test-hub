@@ -14,7 +14,7 @@ import tempfile
 import time
 
 from .storage import DataRootOwner, open_catalog
-from .wpilog import ALIASES, ODOMETRY_ARRAY_TIMESTAMPS, EXTRACTOR_VERSION, MAPPING_REVISION, PROFILE, PROFILE_AKIT26, PROFILE_MAPPINGS, aliases_for, FormatError, ResourceLimit, UnsupportedProfile, UnsupportedType, extract
+from .wpilog import ALIASES, ODOMETRY_ARRAY_TIMESTAMPS, EXTRACTOR_VERSION, MAPPING_REVISION, PROFILE, PROFILE_AKIT26, PROFILE_BETA1, PROFILE_MAPPINGS, qualified_2027, is_compressed, aliases_for, FormatError, ResourceLimit, UnsupportedProfile, UnsupportedType, extract
 
 
 def _mapping_for(profile):
@@ -281,7 +281,7 @@ class Importer:
             if (request is None or request['state']!='running' or request['job_id']!=job_id
                 or request['expected_attempts']+1!=expected_attempts
                 or request['attempt_updated_utc_ns']!=claim[1]
-                or (job['profile'],job['extractor_version'],job['mapping_revision'])!=(PROFILE,EXTRACTOR_VERSION,MAPPING_REVISION)
+                or not qualified_2027(job['profile'],job['extractor_version'],job['mapping_revision'])
                 or job['state']!='running' or (job['attempts'],str(job['updated_utc_ns']))!=claim
                 or any(job[key]!=request[pin] for key,pin in (('artifact_sha256','source_sha256'),('extractor_version','extractor_version'),('profile','profile'),('mapping_revision','mapping_revision')))):
                 supersede(self.db,request_id)
@@ -371,6 +371,10 @@ class Importer:
                         "dataset_sha256": dataset_digest, "coverage": "physical_records_only; terminal event and clock validity are separate"}
             if compressed:
                 manifest["dataset_encoding"] = "gzip"
+            if profile == PROFILE_BETA1:
+                manifest["profile_selection"] = "matches_library_versions_recorded_in_log"
+                manifest["original_encoding"] = "xz" if is_compressed(self._path(raw_path)) else "none"
+                manifest["byte_offset_basis"] = "decompressed_wpilog"
             temporary, output = _temporary(self.root / "derived", ".manifest.tmp")
             output.close()
             if self.resource_guard is not None:self.resource_guard.before_write("manifest",len(_ENCODER.encode(manifest).encode("utf-8"))+1)

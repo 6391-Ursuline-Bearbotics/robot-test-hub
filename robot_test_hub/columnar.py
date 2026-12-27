@@ -16,7 +16,7 @@ from .backup import _digest, _json, _path, _sync_directory
 from .importer import Importer
 from .runs import _enabled
 from .swerve import ROBOT_FIELDS, MODULE_POSITIONS
-from .wpilog import PROFILE
+from .wpilog import PROFILES_2027
 
 DUCKDB_VERSION = "1.5.6"
 VERSION = "columnar-1"
@@ -278,7 +278,7 @@ class Converter:
     def convert(self,import_job):
         importer=Importer(self.root,self.db)
         job=importer.get_job(import_job)
-        if job["state"] not in ("succeeded","succeeded_with_unsupported") or job["profile"]!=PROFILE:
+        if job["state"] not in ("succeeded","succeeded_with_unsupported") or job["profile"] not in PROFILES_2027:
             raise ColumnarError("Qualified successful import required")
         key=self.key(job)
         existing=self.db.execute("SELECT * FROM columnar_jobs WHERE id=?",(key,)).fetchone()

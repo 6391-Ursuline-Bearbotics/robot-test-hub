@@ -21,7 +21,7 @@ Use small tasks with explicit acceptance criteria. Take the next dependency-read
 
 Python 3.10 is the initial compatibility floor. The current prototype uses the standard library and a small static browser UI. Add dependencies only for a concrete task, pin/test the chosen versions, and document installation. Do not require Node or cloud access just to run the local collector.
 
-Robot-side changes belong in the robot repository and require its own AGENTS.md instructions. The current robot uses WPILib 2027 Alpha 7, Java 25, Commands v3, and AdvantageKit 27.0.0-alpha-6. Preserve scheduler threading and REAL/SIM/REPLAY IO boundaries. This repo does not authorize deployment or autonomous robot motion.
+Robot-side changes belong in the robot repository and require its own AGENTS.md instructions. The current robot uses WPILib 2027 Alpha 7, Java 25, Commands v3, and AdvantageKit 27.0.0-alpha-6; `27_AK_Skeleton` uses Commands v2 and has a port to WPILib 2027.1-1.0-beta and AdvantageKit 27.0.0-beta-1 on branch `test-hub-beta`. Preserve scheduler threading and REAL/SIM/REPLAY IO boundaries. This repo does not authorize deployment or autonomous robot motion.
 
 Do not restart AdvantageKit to rotate files. Implement rotation only under the receiver contract and tests in `docs/ROBOT_INTEGRATION.md`. Verify alpha APIs against exact installed sources rather than stable documentation snippets.
 

@@ -6,6 +6,7 @@ Structural defaults define reproducible windows, not mechanical acceptance limit
 from collections import Counter, defaultdict
 import math
 from .analysis import Analyzer, Declaration, metric, result
+from .wpilog import PROFILES_2027
 from .swerve import (ROBOT_FORMAT_PROFILE, ROBOT_MAPPING_VERSION, ROBOT_FIELDS,
                      SAMPLE_PROFILE, REQUIRED_CONTEXT, MODULE_POSITIONS, wrap,
                      weighted_percentile)
@@ -200,7 +201,7 @@ def steering_observation(evidence, configuration):
         source_type=evidence.source_type,thresholds_qualified_on_hardware=False)
     def unavailable(reason,outcome='insufficient_data'):
         return result(outcome,unavailable=[reason],coverage=qualifiers.copy())
-    if evidence.profile!=ROBOT_FORMAT_PROFILE:return unavailable('unsupported_steering_profile','unsupported')
+    if evidence.profile not in PROFILES_2027:return unavailable('unsupported_steering_profile','unsupported')
     if len(evidence.rows)>MAX_ROWS or evidence.context.get('row_limit_reached'):return unavailable('report_resource_limit_reached')
     missing=[key for key in REQUIRED_CONTEXT if not isinstance(evidence.context.get(key),str) or not evidence.context[key].strip()]
     if missing:return unavailable('missing_steering_context:'+','.join(missing))
@@ -459,7 +460,7 @@ def steering_observation(evidence, configuration):
         finding_references_omitted=finding_reference_total-finding_reference_stored,**qualifiers))
 
 
-def steering_analyzer():
-    return Analyzer(Declaration('recorded-steering-observation','1',(ROBOT_FORMAT_PROFILE,),
+def steering_analyzer(profile=ROBOT_FORMAT_PROFILE):
+    return Analyzer(Declaration('recorded-steering-observation','1',(profile,),
         eligible_windows='enabled connected valid source-pinned recorded logger states with meaningful demand',
         grouping_keys=REQUIRED_CONTEXT),steering_observation)

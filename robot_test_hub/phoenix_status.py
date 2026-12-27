@@ -288,7 +288,7 @@ def phoenix_status(evidence, configuration):
             'native_timestamp_availability_qualified': False, 'source_reference_limit_per_finding': REFERENCE_LIMIT})
 
 
-def phoenix_status_analyzer():
-    return Analyzer(Declaration('phoenix-status-observation', VERSION, (PROFILE,),
+def phoenix_status_analyzer(profile=PROFILE):
+    return Analyzer(Declaration('phoenix-status-observation', VERSION, (profile,),
         eligible_windows='recorded SDK status and cached-read observations within run; physical freshness unknown',
         grouping_keys=('robot_id', 'boot_id', 'runtime_mode', 'mapping_revision')), phoenix_status)

@@ -18,6 +18,21 @@ class SourceStatusTests(unittest.TestCase):
         value=json.loads(status(number));value.update(changes)
         return self.inbox.receive(json.dumps(value))
 
+    def test_usb_recording_health_needs_current_proven_status(self):
+        self.send(1,usb_write_health='failed')
+        self.assertIsNone(self.inbox.usb_health())
+        self.send(2,usb_write_health='failed')
+        self.assertEqual(self.inbox.usb_health(),'failed')
+        self.send(3,usb_write_health='made up')
+        self.assertIsNone(self.inbox.usb_health())
+        self.send(4,usb_write_health='writing')
+        self.assertEqual(self.inbox.usb_health(),'writing')
+        self.send(5)
+        self.assertIsNone(self.inbox.usb_health(),'older robot code does not say')
+        self.send(6,usb_write_health='writing')
+        self.inbox.disconnect()
+        self.assertIsNone(self.inbox.usb_health())
+
     def test_initial_retained_status_requires_advancement_and_polling_does_not_refresh(self):
         self.assertIsNone(self.send(100).enabled)
         self.assertFalse(self.send(101).enabled)

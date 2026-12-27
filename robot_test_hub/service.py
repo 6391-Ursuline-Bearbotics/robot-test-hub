@@ -532,7 +532,6 @@ class HubService:
     def request_folder_import(self, folder, profile=None):
         """Queue a manual folder import for the indexer thread, which owns catalog writes."""
         from .import_folder import find_logs
-        from .wpilog import PROFILE
         if not isinstance(folder, str) or not folder.strip() or len(folder) > 1024 or '\x00' in folder:
             raise ValueError('folder_required')
         if profile is not None and (not isinstance(profile, str) or not profile or len(profile) > 256):
@@ -551,7 +550,7 @@ class HubService:
                 raise RuntimeError('service_stopping')
             if self.folder_import_request is not None or self.folder_import['state'] == 'running':
                 raise RuntimeError('import_already_running')
-            self.folder_import_request = (paths, profile or PROFILE)
+            self.folder_import_request = (paths, profile)
             self.folder_import = {'state': 'queued', 'folder': str(path), 'total': len(paths), 'done': 0,
                                   'counts': {}, 'failures': [], 'runs': None}
             return dict(self.folder_import)

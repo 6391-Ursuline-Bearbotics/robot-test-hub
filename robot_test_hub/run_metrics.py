@@ -15,10 +15,10 @@ import math
 import re
 import time
 
-METRICS_VERSION = "run-metrics-3"
+METRICS_VERSION = "run-metrics-4"
 # Driver Station match context recorded at the start of a run (when the log has it).
 CONTEXT_ALIASES = ('match_time', 'fms_attached', 'match_type', 'match_number', 'event_name')
-# The same Driver Station fields in any AdvantageKit log (2026 and 2027 Alpha 7 use these names).
+# The same Driver Station fields in any AdvantageKit log (2026 and 2027 use these names).
 CONTEXT_FIELDS = {'/DriverStation/MatchTime': 'match_time', '/DriverStation/FMSAttached': 'fms_attached',
                   '/DriverStation/MatchType': 'match_type', '/DriverStation/MatchNumber': 'match_number',
                   '/DriverStation/EventName': 'event_name'}
@@ -36,8 +36,20 @@ CAN_COUNTERS = {'/SystemStats/CANBus/ReceiveErrorCount': 'can_receive_errors',
                 '/SystemStats/CANBus/TransmitErrorCount': 'can_transmit_errors',
                 '/SystemStats/CANBus/OffCount': 'can_bus_off_events',
                 '/SystemStats/CANBus/TxFullCount': 'can_tx_full_events'}
-SWERVE_SETPOINTS = ('/RealOutputs/SwerveStates/SetpointsOptimized',)
-SWERVE_MEASURED = ('/RealOutputs/SwerveStates/Measured',)
+# AdvantageKit 27 beta logs one group per CAN bus; utilization is recorded in percent.
+CAN_BUS = re.compile(r'^/SystemStats/Network/(CAN\d)/(?:(Available)|(Utilization)|(RX|TX)/(Errors|Dropped))$')
+CAN_BUS_COUNTERS = {('RX', 'Errors'): 'can_receive_errors', ('TX', 'Errors'): 'can_transmit_errors',
+                    ('RX', 'Dropped'): 'can_receive_dropped', ('TX', 'Dropped'): 'can_transmit_dropped'}
+# Systemcore fault flags. Brownout keeps its existing metric; the "sticky" undervoltage
+# flag stays on after the event, so only a change during the run is counted.
+FAULT = re.compile(r'^/SystemStats/Faults/(\w+)$')
+FAULT_COUNT = re.compile(r'^/SystemStats/FaultCounts/(\w+)$')
+QUEUE = ('/RealOutputs/Logger/DataReceivers/QueuedCycles', '/RealOutputs/Logger/QueuedCycles')
+# Logged on change, so a run needs the value that was already in force when it began.
+HELD = re.compile(r'^/SystemStats/(?:Faults/\w+|FaultCounts/\w+|Network/CAN\d/(?:Available|(?:RX|TX)/(?:Errors|Dropped)))$')
+# The second name is what AdvantageKit's 27 beta swerve template uses.
+SWERVE_SETPOINTS = ('/RealOutputs/SwerveStates/SetpointsOptimized', '/RealOutputs/SwerveModuleVelocities/SetpointsOptimized')
+SWERVE_MEASURED = ('/RealOutputs/SwerveStates/Measured', '/RealOutputs/SwerveModuleVelocities/Measured')
 
 
 def install_schema(db):
@@ -58,6 +70,11 @@ def has_schema(db):
     return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='run_metrics_runs'").fetchone() is not None
 
 
+def _module_speed(state):
+    """2026 logs SwerveModuleState.speed; 2027 logs SwerveModuleVelocity.velocity."""
+    return float(state['velocity'] if 'velocity' in state else state['speed'])
+
+
 def _component_name(match):
     component, motor = match.group('component'), match.group('motor')
     return component + ('/' + motor if motor else '')
@@ -74,6 +91,8 @@ def display_component(component):
         return (MODULE_POSITIONS[index] if index < 4 else 'module ' + str(index)).capitalize() + ' module'
     if component == 'robot':
         return 'Robot'
+    if re.fullmatch(r'CAN\d', component):
+        return 'CAN bus ' + component[-1]
     component = re.sub(r'(Stator|Torque)$', '', component).rstrip('/')
     return ' '.join(re.sub(r'(?<!^)(?=[A-Z])', ' ', part).lower() for part in component.split('/')).capitalize()
 
@@ -101,6 +120,29 @@ class _Accumulator:
         self.battery = None
         self.setpoint, self.measured = None, None
         self.swerve_cycle = None
+        self.available = {}                       # CAN bus -> last recorded Available flag
+
+    def start(self, held):
+        """Apply logged-on-change values already in force when the run began."""
+        for field, value in held.items():
+            fault, bus = FAULT.match(field), CAN_BUS.match(field)
+            if fault and value is True and fault.group(1) != 'UndervoltageSticky':
+                self.add(('robot', 'fault_' + fault.group(1)), 1)
+            elif bus and bus.group(2):
+                self.available[bus.group(1)] = value
+            elif type(value) is int:
+                self._counter(field, value)
+
+    def _counter(self, field, value):
+        count, bus = FAULT_COUNT.match(field), CAN_BUS.match(field)
+        if count:
+            key = ('robot', 'faults_' + count.group(1))
+        elif bus and bus.group(5):
+            key = (bus.group(1), CAN_BUS_COUNTERS[bus.group(4), bus.group(5)])
+        else:
+            return
+        self.first.setdefault(key, value)
+        self.last[key] = value
 
     def add(self, key, value):
         if type(value) in (int, float) and not isinstance(value, bool) and math.isfinite(value):
@@ -118,7 +160,7 @@ class _Accumulator:
             return
         for index, (want, have) in enumerate(zip(self.setpoint, self.measured)):
             try:
-                speed, actual = float(want['speed']), float(have['speed'])
+                speed, actual = _module_speed(want), _module_speed(have)
                 angle, actual_angle = float(want['angle']['value']), float(have['angle']['value'])
             except (KeyError, TypeError, ValueError):
                 continue
@@ -144,6 +186,21 @@ class _Accumulator:
         elif field == '/SystemStats/BrownedOut':
             if value is True:
                 self.add(('robot', 'brownout_records'), 1)
+        elif FAULT.match(field):
+            if value is True:
+                self.add(('robot', 'fault_' + FAULT.match(field).group(1)), 1)
+        elif field.startswith(('/SystemStats/FaultCounts/', '/SystemStats/Network/CAN')):
+            bus = CAN_BUS.match(field)
+            if bus and bus.group(2):
+                self.available[bus.group(1)] = value
+            elif bus and bus.group(3):
+                # Zeros from a port with nothing configured are not a measurement.
+                if self.available.get(bus.group(1)) is True:
+                    self.add((bus.group(1), 'can_utilization_pct'), value)
+            elif type(value) is int:
+                self._counter(field, value)
+        elif field in QUEUE:
+            self.add(('robot', 'logger_queue'), value)
         elif field == '/RealOutputs/LoggedRobot/FullCycleMS':
             self.add(('robot', 'loop_ms'), value)
         elif field == '/SystemStats/CANBus/Utilization':
@@ -155,7 +212,7 @@ class _Accumulator:
             self.setpoint = value
         elif field in SWERVE_MEASURED and isinstance(value, list):
             self.measured = value
-        elif field == '/SystemStats/CPUTempCelsius':
+        elif field in ('/SystemStats/CPUTempCelsius', '/SystemStats/CPU/Temperature'):
             self.add(('robot', 'cpu_temp'), value)
         elif field.endswith('TempCelsius') and is_input:
             match = TEMP.match(field)
@@ -191,6 +248,15 @@ class _Accumulator:
                 scale = 100 if max(values) <= 1.0 else 1
                 put(component, 'can_utilization_max_pct', max(values) * scale, '%', n)
                 put(component, 'can_utilization_mean_pct', sum(values) / n * scale, '%', n)
+            elif kind == 'can_utilization_pct':
+                put(component, 'can_utilization_max_pct', max(values), '%', n)
+                put(component, 'can_utilization_mean_pct', sum(values) / n, '%', n)
+            elif kind == 'logger_queue':
+                put(component, 'logger_queue_max', max(values), 'count', n)
+            elif kind == 'fault_Brownout':
+                put(component, 'brownout_records', n, 'count', n)
+            elif kind.startswith('fault_'):
+                put(component, kind, n, 'count', n)
             elif kind == 'cpu_temp':
                 put(component, 'cpu_temp_max_c', max(values), '°C', n)
             elif kind == 'temp':
@@ -204,7 +270,12 @@ class _Accumulator:
             elif kind == 'steering_error_deg':
                 put(component, 'steering_error_deg', sum(values) / n, '°', n)
         for key, first in self.first.items():
+            if key[0].startswith('CAN') and self.available.get(key[0]) is not True:
+                continue
             if key[1].startswith('can_') and key in self.last:
+                put(key[0], key[1], self.last[key] - first, 'count', 2)
+            # A counter that went down means the controller restarted counting, not negative faults.
+            elif key[1].startswith('faults_') and self.last[key] > first:
                 put(key[0], key[1], self.last[key] - first, 'count', 2)
         return out
 
@@ -222,17 +293,29 @@ def compute(importer, job_ids, runs):
             continue
         cache = {}
         held = {}  # last logged Driver Station match values, including from before a run starts
+        flags = {}  # last logged HELD values from cycles before the current one
+        pending_flags = {}
+        started = set()
 
         def target(t):
             if t not in cache:
                 cache.clear()
                 cache[t] = next((accumulators[r] for s, e, r in spans if s <= t <= e), None)
             return cache[t]
+
+        def begin(acc):
+            if id(acc) not in started:
+                started.add(id(acc))
+                acc.start(flags)
         # A cycle's observations precede its cycle row, so route each row by its own cycle time.
         for row in importer.iter_dataset(job_id):
             kind = row.get('kind')
             if kind == 'cycle':
                 acc = target(int(row['timestamp_ns']))
+                if acc is not None:
+                    begin(acc)
+                flags.update(pending_flags)
+                pending_flags.clear()
                 if acc is not None:
                     if acc.context is None:
                         aliases = row.get('aliases', {})
@@ -242,8 +325,11 @@ def compute(importer, job_ids, runs):
             elif kind == 'observation' and row.get('cycle_timestamp_ns') is not None:
                 if row.get('field') in CONTEXT_FIELDS and row.get('validity') == 'valid':
                     held[CONTEXT_FIELDS[row['field']]] = row.get('value')
+                if row.get('validity') == 'valid' and HELD.match(row['field']):
+                    pending_flags[row['field']] = row.get('value')
                 acc = target(int(row['cycle_timestamp_ns']))
                 if acc is not None:
+                    begin(acc)
                     acc.observe(row)
     return {run_id: acc.metrics() for run_id, acc in accumulators.items()}, \
         {run_id: acc.context or {} for run_id, acc in accumulators.items()}

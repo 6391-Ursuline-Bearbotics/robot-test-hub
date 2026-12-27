@@ -31,6 +31,9 @@ class StatusBridge:
         self.host,self.port,self.install,self.clock = host,port,install,clock
         self.restart_initial,self.restart_max,self.probe_timeout=restart_initial,restart_max,probe_timeout
         self.command,self.env = command,env
+        # Windows Python before 3.13 advances time.monotonic() in ~16 ms steps, so a
+        # fresh publication can seem that much later than "now". Allow only that step.
+        self._clock_tolerance = .000001+(time.get_clock_info('monotonic').resolution if clock is time.monotonic else 0.)
         self._publication_at = 0.
         self.inbox = StatusInbox(robot_id,runtime_mode=runtime_mode,clock=lambda:self._publication_at,
                                  link_profile=PROFILE)
@@ -286,9 +289,11 @@ class StatusBridge:
                 self._disconnect('status_publication_timestamp_or_size_invalid')
                 return
             observed = (local+self._offset_ns)/1e9
-            if not math.isfinite(observed) or observed>self.clock()+.000001:
+            now = self.clock()
+            if not math.isfinite(observed) or observed>now+self._clock_tolerance:
                 self._disconnect('status_publication_future_timestamp')
                 return
+            observed = min(observed,now)
             self._last_local,self._last_server = local,server
             self._publication_at = observed
             self.inbox.receive(encoded)

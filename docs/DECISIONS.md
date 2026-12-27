@@ -43,6 +43,8 @@
 | Direct LL4 Rewind as a separate opt-in source | Laptop issues save/download HTTP requests directly; SC supplies only existing status. Preserve raw groups and weak-identity/timing limitations. See [LL4 setup](LIMELIGHT_REWIND.md). |
 | Available practice camera: Panasonic AW-HE40SWP | User supplied the exact model. Trial documented RTSP capture first; firmware/settings, connection and measured timing remain commissioning work. |
 | Explicit original-log downloads from incident references on loopback | User approved archived WPILOG delivery to the browser on this computer. Pins and original bytes are verified; no external uploads or broader network exposure. |
+| Recorded library versions choose the 2027 log profile (December 27, 2026) | AdvantageKit 27 beta logs state their WPILib and AdvantageKit versions, so students need not know them. Exact match only: unknown versions are archived and refused, not read as the nearest known one. |
+| Status publications may appear up to one Windows clock step (about 16 ms) in the future | Python's monotonic clock on Windows advances in steps, so fresh status was sometimes rejected and the idle delay restarted. The accepted time is capped at now; freshness and disabled checks are unchanged. |
 | No automatic robot deletion initially | Backup and retention must be proven separately. |
 | Human reviews proposed fixes | AI may summarize evidence; no automatic deployment/tuning. |
 

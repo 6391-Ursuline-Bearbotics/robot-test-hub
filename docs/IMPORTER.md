@@ -1,16 +1,28 @@
 # Versioned WPILOG import (T05)
 
-The manual local importer supports the pinned `wpilib-2027.0.0-alpha-7_akit-27.0.0-alpha-6` profile with mapping revision `alpha7-aliases-2`, plus the explicit historical `wpilib-2026_akit-26` profile described below. The standard-library Python extractor was compared with the locked installed official Alpha7 `DataLogReader.forEach()` for all **362 physical records** in the four T04 recordings, including their complete 14/15-byte tails. It avoids the installed iterator's short-tail omission and rejects incomplete framing. Selection of a profile is explicit: WPILOG's wire version and AdvantageKit extra header cannot establish the producing library versions. A conflicting recorded fixture profile, incompatible timestamp metadata, unknown profile, or unknown mapping revision remains an unsupported job. Historical 2026 logs require their explicit profile; 2025 logs remain unsupported.
+The manual local importer supports the pinned `wpilib-2027.0.0-alpha-7_akit-27.0.0-alpha-6` profile with mapping revision `alpha7-aliases-2`, the `wpilib-2027.1-1.0-beta_akit-27.0.0-beta-1` profile ([below](#advantagekit-27-beta-1-december-27-2026)), plus the explicit historical `wpilib-2026_akit-26` profile described below. The standard-library Python extractor was compared with the locked installed official Alpha7 `DataLogReader.forEach()` for all **362 physical records** in the four T04 recordings, including their complete 14/15-byte tails. It avoids the installed iterator's short-tail omission and rejects incomplete framing. Selection of a profile is explicit: WPILOG's wire version and AdvantageKit extra header cannot establish the producing library versions. A conflicting recorded fixture profile, incompatible timestamp metadata, unknown profile, or unknown mapping revision remains an unsupported job. Historical 2026 logs require their explicit profile; 2025 logs remain unsupported.
 
 ## Import a folder of logs
 
-Use this after practice, at events, or any day the automatic collector misbehaves. It needs no robot connection, receiver, manifest, SFTP or NT status. Every `.wpilog` under the folder (searched recursively, empty files skipped) is archived unchanged, imported, and passed through the normal run index and automatic checks. Identity is the SHA-256 of the bytes, so running it again over the same folder, or over renamed copies, imports nothing new.
+Use this after practice, at events, or any day the automatic collector misbehaves. It needs no robot connection, receiver, manifest, SFTP or NT status. Every `.wpilog` and `.wpilogxz` under the folder (searched recursively, empty files skipped) is archived unchanged, imported, and passed through the normal run index and automatic checks. Identity is the SHA-256 of the bytes, so running it again over the same folder, or over renamed copies, imports nothing new.
 
 - **While the hub is running:** on the Transfers page, type the folder path in **Import logs from a folder** and choose **Import logs**. The indexer thread runs the import; progress and any files that could not be imported appear under the button. Only full local paths are accepted, and the hub's own data folder is refused.
 - **While the hub is stopped:** double-click `scripts\windows\ImportLogs.cmd` and pick the folder, or run `ImportLogs.cmd E:\`. It uses the same private launch profile as `StartHub.cmd` to find the data folder.
 - **Developer CLI:** `python -m robot_test_hub.import_folder <folder> --data-dir <data> [--profile <profile>] [--synthetic] [--no-process] [--json]`. The exit code is nonzero if any file was not imported.
 
-The log profile defaults to the pinned Alpha 7 profile and is never inferred from file contents. Logs from another library version are recorded as `unsupported` and kept in the archive for a later importer revision; they are not guessed at.
+With **2027 robot** selected (or no `--profile`), the library versions an AdvantageKit 27 beta log records about itself choose the profile. A log that records none is read as the pinned Alpha 7 profile; nothing is guessed from the file name or year. Choose **2026 robot** explicitly for last season. Logs from another library version are recorded as `unsupported` and kept in the archive for a later importer revision; they are not guessed at.
+
+### AdvantageKit 27 beta 1 (December 27, 2026)
+
+Mapping revision `beta1-aliases-1`. Field names and timestamp units match Alpha 7. What differs:
+
+- **Compressed logs.** AdvantageKit now writes `.wpilogxz` by default: an ordinary WPILOG inside XZ. Files are recognised by content, archived unchanged and decompressed while reading, with a 256 MiB decoder memory limit. Downloads keep the `.wpilogxz` ending that AdvantageScope expects. Byte offsets in reports are positions in the decompressed log.
+- **Power cuts.** Switching the robot off leaves no end marker. Everything before the cut is imported, and a `quality` row records it. A zero-filled end of 512 bytes or more is treated the same way. Damaged data in the middle is an error, never a short log.
+- **Versions.** The recorded WPILib and AdvantageKit versions must match the profile exactly. A log from a later beta is archived and marked `unsupported` until that version is reviewed and added.
+- **Field frame.** Poses are labelled `wpilib-2027-field-center-x-toward-blue`. They cannot be compared with 2026 poses.
+- **Vendor logs.** Embedded `log:hoot` chunks are recorded as sizes only; the bytes stay in the original.
+
+Regression-case export still accepts Alpha 7 logs only and refuses beta logs with `regression_evidence_unsupported`.
 
 ### Collect now (pull after practice, P0.2)
 
@@ -18,7 +30,7 @@ A manual snapshot alternative to the rotating receiver. It requires an explicitl
 
 Choose **Collect now** after practice while disabled. The request waits for fresh advancing live status, explicit disabled/transfer permission, and the continuous idle delay. Enable, disconnected/stale/unknown status, reboot or status-generation change interrupts the capture. Operator Pause and hub shutdown also revoke permission. A new capture requires a new request after permission loss; partial snapshots are kept. The automatic closed-segment collector may separately report a missing manifest; this manual flow needs live status but does not require that manifest.
 
-- It lists the flat `*.wpilog` files in `log_root` (oldest first, by modification time, then by name).
+- It lists the flat `*.wpilog` and `*.wpilogxz` files in `log_root` (oldest first, by modification time, then by name).
 - It skips the newest file by default. Older modification time does **not** prove a file is closed. The optional newest checkbox requests another manual snapshot and never overrides live permission. Stopping the robot program usually stops its status too: use USB/local folder import when fresh status is unavailable.
 - Each attempt captures a finite observed-size snapshot in its own `data/pull-staging/sessions/` folder, with durable receipts and preserved partials. Size or metadata changes cause attention; unchanged metadata still does not establish a closed, immutable source. A snapshot may omit later logging. Captures are labeled manual snapshots, not verified closed segments.
 - Complete captures use the folder importer and archive by content hash. Every explicit capture re-reads eligible files, so equal-name/equal-size replacements cannot be silently skipped. Staging snapshots/receipts remain local and are outside the current archive-backup inventory; imported originals use the normal backup/export flow. Partial mutable snapshots are never appended or resumed across attempts. The advanced immutable closed-segment flow retains its separate durable-resume behavior. Nothing on the robot is changed or deleted.

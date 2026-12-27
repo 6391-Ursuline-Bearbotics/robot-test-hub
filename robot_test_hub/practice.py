@@ -12,6 +12,7 @@ from contextlib import closing
 from datetime import datetime, timedelta
 import json
 import math
+import re
 from pathlib import Path
 import sqlite3
 import statistics
@@ -134,15 +135,29 @@ METRIC_SIBLINGS = {
 }
 METRIC_UNITS = {'A': (' A', 1), 'm/s': (' m/s', 1), '°': ('°', 1), '°C': (' °C', 1), 'V': (' V', 1),
                 's': (' s', 1), 'ms': (' ms', 1), '%': ('%', 1), 'count': ('', 1)}
+# AdvantageKit 27 beta 1 warns at 400 queued loops and loses data at 2000.
+LOGGER_QUEUE_LIMIT = 400
 # Robot-wide measurements that are worth a look on their own. Thresholds are plain
 # engineering rules of thumb stated in the sentence, not approved health limits.
 ROBOT_RULES = (
     ('battery_min_v', lambda v: v < 7.0, "Battery dropped to {v:.1f} V (below 7 V the robot is close to browning out)."),
     ('battery_time_below_9v_s', lambda v: v >= 3.0, "Battery was below 9 V for {v:.0f} s."),
     ('brownout_records', lambda v: v > 0, "The robot browned out (the controller cut power to motors)."),
+    ('fault_Undervoltage', lambda v: v > 0, "The robot controller's own supply voltage went too low."),
+    ('fault_CANBusDown', lambda v: v > 0, "The robot controller reported a CAN bus down. Check CAN wiring and termination."),
+    ('fault_USB', lambda v: v > 0, "The robot controller reported a USB fault. Check the log stick is seated and recording."),
+    ('fault_eMMC', lambda v: v > 0, "The robot controller reported a fault in its internal storage. Tell a mentor."),
+    ('fault_IO', lambda v: v > 0, "The robot controller reported a short on a Smart IO or I2C pin."),
+    ('fault_RSL', lambda v: v > 0, "The robot controller reported a fault driving the robot signal light."),
+    ('logger_queue_max', lambda v: v >= LOGGER_QUEUE_LIMIT, "The robot fell {v:.0f} loops behind writing its log."),
     ('loop_overruns', lambda v: v >= 25, "Robot code ran slow: {v:.0f} loops took longer than 25 ms."),
     ('can_utilization_max_pct', lambda v: v >= 95, "The CAN bus was {v:.0f}% busy at its peak."),
 )
+CAN_BUS_RULES = {'can_utilization_max_pct': (95, "was {v:.0f}% busy at its peak."),
+                 'can_receive_errors': (1, "had {v:.0f} receive error(s)."),
+                 'can_transmit_errors': (1, "had {v:.0f} transmit error(s)."),
+                 'can_receive_dropped': (1, "dropped {v:.0f} received message(s)."),
+                 'can_transmit_dropped': (1, "dropped {v:.0f} outgoing message(s).")}
 TREND_MIN_RUNS = 5
 TREND_MIN_SECONDS = 10.0
 # Only the worse direction is unusual: lower is worse for the battery low point.
@@ -228,6 +243,15 @@ def measured_findings(rows):
             found.append({'kind': 'robot_measurement', 'component': 'robot', 'metric': metric, 'value': robot[metric],
                           'basis': 'stated rule of thumb on a recorded measurement; not an approved health limit',
                           'sentence': sentence, 'margin': 1.0})
+    for row in rows:
+        # 2027 beta logs measure each CAN bus separately.
+        if re.fullmatch(r'CAN\d', row['component']) and row['metric'] in CAN_BUS_RULES:
+            limit, text = CAN_BUS_RULES[row['metric']]
+            if row['value'] >= limit:
+                found.append({'kind': 'robot_measurement', 'component': row['component'], 'metric': row['metric'],
+                              'value': row['value'],
+                              'basis': 'stated rule of thumb on a recorded measurement; not an approved health limit',
+                              'sentence': f"{display_component(row['component'])} {text.format(v=row['value'])}", 'margin': 1.0})
     return sorted(found, key=lambda f: -f['margin'])
 
 
@@ -288,6 +312,17 @@ COMMON_WORDS = {
     'brownout_records': 'The robot browned out',
     'loop_overruns': 'Robot code ran slow (25+ loops over 25 ms)',
     'can_utilization_max_pct': 'The CAN bus hit 95%+ busy',
+    'fault_Undervoltage': "The robot controller's supply voltage went too low",
+    'fault_CANBusDown': 'The robot controller reported a CAN bus down',
+    'fault_USB': 'The robot controller reported a USB fault',
+    'fault_eMMC': 'The robot controller reported an internal storage fault',
+    'fault_IO': 'The robot controller reported a shorted I/O pin',
+    'fault_RSL': 'The robot controller reported a signal light fault',
+    'logger_queue_max': 'The robot fell behind writing its log',
+    'can_receive_errors': 'A CAN bus had receive errors',
+    'can_transmit_errors': 'A CAN bus had transmit errors',
+    'can_receive_dropped': 'A CAN bus dropped received messages',
+    'can_transmit_dropped': 'A CAN bus dropped outgoing messages',
 }
 
 
@@ -304,8 +339,13 @@ def _common_robot_findings(measured_by_run):
 def card_status(report, siblings, measured=None, trends=None, metrics_available=False):
     """(chip, plain line, finding sentences) from the latest report and measured metrics for a run."""
     sentences = []
+    said = {f['metric'] for f in (measured or [])}
     for check in (report or {}).get('checks', []):
         for finding in check.get('findings', []):
+            signal = finding.get('signal')
+            if finding.get('kind') == 'recorded_system_fault_true' and (
+                    f'fault_{signal}' in said or (signal == 'Brownout' and 'brownout_records' in said)):
+                continue  # The measured finding already says this, with what to do about it.
             sentences.append(finding_sentence(finding))
     sentences = [f['sentence'] for f in (measured or [])] + sentences + [s['sentence'] for s in siblings]
     sentences += [f['sentence'] for f in (trends or [])]
